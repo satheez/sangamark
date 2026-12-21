@@ -1,16 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
-import { CloudAlert, CloudCheck, CloudOff, Download, FileText, LoaderCircle, Trash2 } from 'lucide-react';
+import { CloudAlert, CloudCheck, CloudOff, Download, Eye, FileText, LoaderCircle, Lock, Trash2, UserPlus } from 'lucide-react';
 import type { Editor } from '@tiptap/react';
 import { HocuspocusProvider, WebSocketStatus } from '@hocuspocus/provider';
 import * as Y from 'yjs';
-import { userColor } from '@sangamark/shared';
-import { errorMessage, getAccessToken } from '../lib/api';
+import { atLeast, userColor, type TreeNode } from '@sangamark/shared';
+import { api, ApiFailure, errorMessage, getAccessToken } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { timeAgo } from '../lib/time';
 import { breadcrumbs, useWorkspace } from '../lib/workspace';
 import { DocEditor } from '../components/DocEditor';
 import { PresenceBar } from '../components/PresenceBar';
+import { ShareDialog } from '../components/ShareDialog';
 import { useToast } from '../components/Toast';
 
 const collabUrl = () => `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/collab`;
@@ -71,7 +72,25 @@ function DocView({ id }: { id: string }) {
     };
   }, [id]);
 
-  const node = ws.byId.get(id);
+  // Items opened by link are not in the tree; fetch them on their own.
+  const [linked, setLinked] = useState<TreeNode | null>(null);
+  const inTree = ws.byId.get(id);
+  useEffect(() => {
+    if (inTree || ws.loading) return;
+    let cancelled = false;
+    api<TreeNode>(`/api/nodes/${id}`)
+      .then((n) => !cancelled && setLinked(n))
+      .catch((err) => {
+        if (!cancelled && err instanceof ApiFailure && err.status === 404) setStatus((s) => ({ ...s, failed: 'not_found' }));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [id, inTree, ws.loading]);
+  const node = inTree ?? linked;
+  const canEdit = atLeast(node?.role, 'editor');
+  const [sharing, setSharing] = useState(false);
+
   const clearImport = useCallback(
     () => navigate(location.pathname, { replace: true, state: null }),
     [navigate, location.pathname],
@@ -79,8 +98,8 @@ function DocView({ id }: { id: string }) {
 
   // The document left the tree (moved to Trash by someone) while open.
   const wasInTree = useRef(false);
-  if (node) wasInTree.current = true;
-  const removedWhileOpen = wasInTree.current && !node && !ws.loading;
+  if (inTree) wasInTree.current = true;
+  const removedWhileOpen = wasInTree.current && !inTree && !ws.loading;
 
   if (status.failed || removedWhileOpen) {
     const gone = removedWhileOpen || /not_found|permission/i.test(status.failed ?? '');
@@ -101,7 +120,7 @@ function DocView({ id }: { id: string }) {
     );
   }
 
-  const ready = session && status.synced && user;
+  const ready = session && status.synced && user && node;
 
   return (
     <div className="doc-page">
@@ -116,13 +135,25 @@ function DocView({ id }: { id: string }) {
               ))}
           </nav>
           {node ? (
-            <TitleInput key={id} id={id} title={node.title} autoFocus={!!navState?.focusTitle && !importMarkdown} />
+            <TitleInput
+              key={id}
+              id={id}
+              title={node.title}
+              readOnly={!canEdit}
+              autoFocus={!!navState?.focusTitle && !importMarkdown}
+            />
           ) : (
             <div className="title-skeleton" />
           )}
         </div>
         <div className="doc-header-side">
-          <SaveIndicator status={status} />
+          {node && !canEdit ? (
+            <span className="badge-view" title={`You are a ${node.role} on this document`}>
+              {node.role === 'commenter' ? <Eye size={14} /> : <Lock size={14} />} View only
+            </span>
+          ) : (
+            <SaveIndicator status={status} />
+          )}
           {node?.updatedBy && (
             <span className="muted small edited-by" title={new Date(node.updatedAt).toLocaleString()}>
               Edited by {node.updatedBy.id === user?.id ? 'you' : node.updatedBy.name} {timeAgo(node.updatedAt)}
@@ -138,7 +169,12 @@ function DocView({ id }: { id: string }) {
           >
             <Download size={18} />
           </button>
-          <button
+          {node && (
+            <button className="btn primary share-btn" onClick={() => setSharing(true)}>
+              {node.shared || breadcrumbs(ws.byId, id).some((f) => f.shared) ? <UserPlus size={16} /> : <Lock size={15} />} Share
+            </button>
+          )}
+          {canEdit && <button
             className="icon-btn"
             title="Move to Trash"
             aria-label="Move to Trash"
@@ -154,12 +190,14 @@ function DocView({ id }: { id: string }) {
             }}
           >
             <Trash2 size={18} />
-          </button>
+          </button>}
         </div>
       </header>
+      {sharing && <ShareDialog nodeId={id} onClose={() => setSharing(false)} />}
       {ready ? (
         <DocEditor
           ydoc={session.ydoc}
+          editable={canEdit}
           provider={session.provider}
           user={{ name: user.name, color: userColor(user.id) }}
           initialMarkdown={importMarkdown}
@@ -175,7 +213,7 @@ function DocView({ id }: { id: string }) {
   );
 }
 
-function TitleInput({ id, title, autoFocus }: { id: string; title: string; autoFocus: boolean }) {
+function TitleInput({ id, title, autoFocus, readOnly }: { id: string; title: string; autoFocus: boolean; readOnly: boolean }) {
   const ws = useWorkspace();
   const toast = useToast();
   const [value, setValue] = useState(title);
@@ -215,6 +253,7 @@ function TitleInput({ id, title, autoFocus }: { id: string; title: string; autoF
       ref={ref}
       className="doc-title"
       value={value}
+      readOnly={readOnly}
       aria-label="Document title"
       maxLength={300}
       onChange={(e) => setValue(e.target.value)}

@@ -103,6 +103,71 @@ CREATE TABLE doc_updates (
 CREATE INDEX doc_updates_node_live ON doc_updates (node_id, created_at) WHERE deleted_at IS NULL;
 `,
   },
+  {
+    id: '0003_permissions',
+    sql: `
+CREATE TABLE groups (
+  ${STD},
+  name        text NOT NULL,
+  description text NOT NULL DEFAULT ''
+);
+CREATE UNIQUE INDEX groups_name_live ON groups (lower(name)) WHERE deleted_at IS NULL;
+
+CREATE TABLE group_members (
+  ${STD},
+  group_id uuid NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+  user_id  uuid NOT NULL REFERENCES users(id)
+);
+CREATE UNIQUE INDEX group_members_live ON group_members (group_id, user_id) WHERE deleted_at IS NULL;
+CREATE INDEX group_members_user_live ON group_members (user_id) WHERE deleted_at IS NULL;
+
+-- principal_type: user | group | everyone (all members of this server) | link (anyone signed in who has the link)
+CREATE TABLE permissions (
+  ${STD},
+  node_id        uuid NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+  principal_type text NOT NULL CHECK (principal_type IN ('user', 'group', 'everyone', 'link')),
+  principal_id   uuid,
+  role           text NOT NULL CHECK (role IN ('viewer', 'commenter', 'editor')),
+  rank           smallint GENERATED ALWAYS AS (
+                   CASE role WHEN 'viewer' THEN 1 WHEN 'commenter' THEN 2 WHEN 'editor' THEN 3 END
+                 ) STORED,
+  CHECK ((principal_type IN ('user', 'group')) = (principal_id IS NOT NULL))
+);
+CREATE UNIQUE INDEX permissions_principal_live
+  ON permissions (node_id, principal_type, coalesce(principal_id, '00000000-0000-0000-0000-000000000000'))
+  WHERE deleted_at IS NULL;
+CREATE INDEX permissions_lookup_live ON permissions (principal_type, principal_id) WHERE deleted_at IS NULL;
+
+ALTER TABLE nodes ADD COLUMN editors_can_share boolean NOT NULL DEFAULT true;
+
+-- Role ranks: 0 none, 1 viewer, 2 commenter, 3 editor, 4 owner.
+-- A node inherits access from its folders up to and including the nearest restricted folder.
+CREATE FUNCTION sm_role(p_user uuid, p_node uuid, p_link boolean) RETURNS smallint
+LANGUAGE sql STABLE AS $fn$
+  WITH RECURSIVE anc AS (
+    SELECT id, parent_id, is_restricted, owner_id FROM nodes WHERE id = p_node
+    UNION ALL
+    SELECT n.id, n.parent_id, n.is_restricted, n.owner_id
+      FROM nodes n JOIN anc ON n.id = anc.parent_id
+     WHERE NOT anc.is_restricted
+  ),
+  my_groups AS (
+    SELECT gm.group_id FROM group_members gm JOIN groups g ON g.id = gm.group_id
+     WHERE gm.user_id = p_user AND gm.deleted_at IS NULL AND g.deleted_at IS NULL
+  )
+  SELECT coalesce(max(r), 0)::smallint FROM (
+    SELECT 4 AS r FROM anc WHERE owner_id = p_user
+    UNION ALL
+    SELECT p.rank FROM permissions p JOIN anc ON p.node_id = anc.id
+     WHERE p.deleted_at IS NULL
+       AND (   (p.principal_type = 'user' AND p.principal_id = p_user)
+            OR (p.principal_type = 'group' AND p.principal_id IN (SELECT group_id FROM my_groups))
+            OR  p.principal_type = 'everyone'
+            OR (p.principal_type = 'link' AND p_link))
+  ) x
+$fn$;
+`,
+  },
 ];
 
 export async function migrate(db: Db): Promise<void> {

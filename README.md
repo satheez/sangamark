@@ -8,11 +8,20 @@ Each team runs its own server. Everyone signs in to it from the browser, and lat
 
 - **First-run setup:** the first visit creates the admin account.
 - **Sign-in:** email and password, with short-lived access tokens and rotating refresh tokens. You can sign out everywhere.
-- **Members:** admins add, disable and remove people, and change their roles. The last admin is protected.
+- **Members:** admins add, disable and remove people, and change their roles. The last admin is protected. A removed member's files pass to someone you choose.
 - **Folders:** nest folders inside folders, drag and drop to move or reorder, rename inline, and right-click for more actions.
 - **Editor:** a toolbar with text styles, bold, italic, underline and strikethrough, links (Ctrl/⌘+K), lists, checklists, quotes, code, tables, images and divider lines.
 - **Live co-editing:** any number of people can edit the same document at once. Changes merge automatically and are saved within seconds.
 - **Presence:** you see other people's cursors with their names, avatars of who is in the document (editing or just viewing), and a dot in the sidebar on documents others have open.
+- **Sharing, like Google Drive:**
+  - New items are private to their owner.
+  - Share with people, groups or "everyone on this server" as Viewer, Commenter or Editor.
+  - Turn on "anyone on this server with the link".
+  - Sharing a folder shares everything inside it. A restricted folder stops access passing down from the folders above it.
+  - Owners can stop editors from re-sharing and can hand ownership to someone else.
+  - Viewers get a read-only page, and role changes apply to open documents at once.
+- **Groups:** admins create groups to share with a whole team in one step.
+- **My documents and Shared with me:** the sidebar splits what you own from what others shared with you.
 - **Live workspace:** new, renamed, moved and deleted items show up for everyone without reloading. If a document is moved to Trash while you have it open, you are told.
 - **Markdown:** import `.md` files and download any document as `.md`.
 - **Trash:** a deleted folder goes to Trash with everything inside it. Items can be restored for 30 days and are then purged.
@@ -85,13 +94,14 @@ deploy/       Docker Compose, Caddy, backup and restore scripts
 - Normal operations never hard-delete. Queries skip rows with `deleted_at` set, and unique rules apply only to live rows.
 - A daily job removes rows that were soft-deleted more than `TRASH_RETENTION_DAYS` ago. User accounts are kept, so names stay on everything they wrote.
 - Document text is stored as Yjs state, and the server renders a Markdown copy on every save.
+- Access is computed in the database (`sm_role`): the owner, plus grants on the item and on its folders up to the nearest restricted one. Admins do not see private documents.
 - Each save also writes a `doc_updates` row per person with their merged changes, for the version history in phase 4.
 
 ## Roadmap
 
 1. ~~Sign-in, folders, editor, Docker setup~~
 2. ~~Live co-editing, presence and cursors~~
-3. Permissions and sharing (Owner, Editor, Commenter, Viewer)
+3. ~~Permissions and sharing (Owner, Editor, Commenter, Viewer)~~
 4. Version history, changelog and restore
 5. Notifications
 6. Mac and Windows apps with offline sync

@@ -9,6 +9,8 @@ import { Logo } from '../components/Logo';
 import { useMenu } from '../components/Menu';
 import { Avatar } from '../components/Avatar';
 import { ToastProvider, useToast } from '../components/Toast';
+import { ShareDialog } from '../components/ShareDialog';
+import { atLeast } from '@sangamark/shared';
 
 export function WorkspaceLayout() {
   return (
@@ -27,12 +29,14 @@ function Shell() {
   const activeId = docMatch?.params.id ?? null;
   const [folderId, setFolderId] = useState<string | null>(null);
   const [editId, setEditId] = useState<string | null>(null);
+  const [shareId, setShareId] = useState<string | null>(null);
   const newMenu = useMenu();
   const userMenu = useMenu();
   const fileInput = useRef<HTMLInputElement>(null);
 
   // New items go into the folder last clicked (or the open document's folder).
-  const targetFolder = folderId && ws.byId.get(folderId)?.type === 'folder' ? folderId : null;
+  const focused = folderId ? ws.byId.get(folderId) : undefined;
+  const targetFolder = focused?.type === 'folder' && atLeast(focused.role, 'editor') ? focused.id : null;
   const targetName = targetFolder ? ws.byId.get(targetFolder)?.title : null;
 
   const create = useCallback(
@@ -99,14 +103,14 @@ function Shell() {
           onChange={(e) => void importFiles(e.target.files)}
         />
 
-        <div className="sidebar-label">
-          <span>Documents</span>
-          {targetName && (
-            <button className="link-btn" onClick={() => setFolderId(null)} title="New items go to the top level">
-              in {targetName} ×
+        {targetName && (
+          <div className="new-target">
+            New items go in <strong>{targetName}</strong>
+            <button className="link-btn" onClick={() => setFolderId(null)} title="Put new items at the top of My documents">
+              Clear
             </button>
-          )}
-        </div>
+          </div>
+        )}
         <FileTree
           activeId={activeId}
           onOpenDoc={(id) => navigate(`/d/${id}`)}
@@ -114,8 +118,10 @@ function Shell() {
           editId={editId}
           onEditStarted={onEditStarted}
           onCreate={create}
+          onShare={setShareId}
           onError={toast.error}
         />
+        {shareId && <ShareDialog nodeId={shareId} onClose={() => setShareId(null)} />}
 
         <nav className="sidebar-nav">
           <NavLink to="/trash">

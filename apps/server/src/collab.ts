@@ -5,7 +5,9 @@ import { WebSocketServer } from 'ws';
 import * as Y from 'yjs';
 import { userColor } from '@sangamark/shared';
 import { ydocToMarkdown } from '@sangamark/editor';
+import { RANK, rankOf, roleName } from './access.js';
 import { authenticateToken, type AuthUser } from './auth.js';
+import type { Role } from '@sangamark/shared';
 import type { Config } from './config.js';
 import { one, tx, type Db } from './db.js';
 import type { EventBus, Presence } from './events.js';
@@ -15,6 +17,8 @@ export const COLLAB_PATH = '/collab';
 
 export interface CollabContext {
   user: Pick<AuthUser, 'id' | 'name' | 'email' | 'role'>;
+  /** Access to this document; Viewers and Commenters get a read-only connection. */
+  access?: Role;
   /** Set for connections from a browser or app; absent for server-side writes. */
   socket?: boolean;
 }
@@ -37,7 +41,7 @@ export function createCollab(config: Config, db: Db, bus: EventBus, presence: Pr
     timeout: 30_000,
     quiet: true,
 
-    async onAuthenticate({ token, documentName }) {
+    async onAuthenticate({ token, documentName, connectionConfig }) {
       if (!UUID.test(documentName)) throw new Error('not_found');
       const user = await authenticateToken(config, db, token);
       if (user === 'expired') throw new Error('expired');
@@ -48,9 +52,12 @@ export function createCollab(config: Config, db: Db, bus: EventBus, presence: Pr
         [documentName],
       );
       if (!node || node.type !== 'doc') throw new Error('not_found');
-      // Phase 3 sets connectionConfig.readOnly for Viewers and Commenters here.
+      const rank = await rankOf(db, user.id, documentName, true);
+      if (rank === 0) throw new Error('not_found');
+      connectionConfig.readOnly = rank < RANK.editor;
       const context: CollabContext = {
         user: { id: user.id, name: user.name, email: user.email, role: user.role },
+        access: roleName(rank),
         socket: true,
       };
       return context;
@@ -200,6 +207,18 @@ export function createCollab(config: Config, db: Db, bus: EventBus, presence: Pr
     });
   }
 
+  async function refresh(conn: Connection<CollabContext>, docName: string) {
+    const userId = conn.context?.user?.id;
+    if (!userId) return;
+    const rank = await rankOf(db, userId, docName, true).catch(() => 0);
+    if (rank === 0) {
+      conn.close();
+      return;
+    }
+    conn.readOnly = rank < RANK.editor;
+    conn.context.access = roleName(rank);
+  }
+
   return {
     hocuspocus,
     handleUpgrade,
@@ -207,6 +226,28 @@ export function createCollab(config: Config, db: Db, bus: EventBus, presence: Pr
     /** Closes every open editor of these documents (they were moved to Trash). */
     closeDocuments(ids: string[]) {
       for (const id of ids) hocuspocus.closeConnections(id);
+    },
+
+    /**
+     * Re-checks everyone's access to these open documents after a sharing change:
+     * Viewers become editors (or back) on the spot; people who lost access are disconnected.
+     */
+    async refreshDocuments(ids: string[]) {
+      const wanted = new Set(ids);
+      const jobs: Promise<void>[] = [];
+      forEachConnection((conn, docName) => {
+        if (wanted.has(docName)) jobs.push(refresh(conn, docName));
+      });
+      await Promise.all(jobs);
+    },
+
+    /** Re-checks one person's access to every document they have open (their groups changed). */
+    async refreshUser(userId: string) {
+      const jobs: Promise<void>[] = [];
+      forEachConnection((conn, docName) => {
+        if (conn.context?.user?.id === userId) jobs.push(refresh(conn, docName));
+      });
+      await Promise.all(jobs);
     },
 
     /** Closes every open editor of this person (disabled, removed or signed out everywhere). */

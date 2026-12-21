@@ -12,6 +12,8 @@ import { Toolbar, promptLink } from './Toolbar';
 
 interface Props {
   ydoc: Y.Doc;
+  /** False for Viewers and Commenters: the text is read-only and the toolbar is hidden. */
+  editable: boolean;
   provider: HocuspocusProvider;
   user: { name: string; color: string };
   /** Markdown to load into a brand-new, empty document (from an import). */
@@ -35,7 +37,7 @@ const LinkShortcut = Extension.create({
 
 const ACTIVITY_THROTTLE_MS = 10_000;
 
-export function DocEditor({ ydoc, provider, user, initialMarkdown, onInitialMarkdownUsed, onEditor }: Props) {
+export function DocEditor({ ydoc, editable, provider, user, initialMarkdown, onInitialMarkdownUsed, onEditor }: Props) {
   const editor = useEditor(
     {
       extensions: [
@@ -46,12 +48,17 @@ export function DocEditor({ ydoc, provider, user, initialMarkdown, onInitialMark
         Markdown,
         LinkShortcut,
       ],
+      editable,
       editorProps: {
         attributes: { class: 'doc-content', spellcheck: 'true', 'aria-label': 'Document text' },
       },
     },
     [ydoc, provider],
   );
+
+  useEffect(() => {
+    if (editor && editor.isEditable !== editable) editor.setEditable(editable);
+  }, [editor, editable]);
 
   useEffect(() => {
     onEditor?.(editor);
@@ -61,11 +68,11 @@ export function DocEditor({ ydoc, provider, user, initialMarkdown, onInitialMark
   // Load imported Markdown once, only into an empty document.
   const importedRef = useRef(false);
   useEffect(() => {
-    if (!editor || !initialMarkdown || importedRef.current) return;
+    if (!editor || !editable || !initialMarkdown || importedRef.current) return;
     importedRef.current = true;
     if (editor.isEmpty) editor.commands.setContent(initialMarkdown, { contentType: 'markdown' });
     onInitialMarkdownUsed?.();
-  }, [editor, initialMarkdown, onInitialMarkdownUsed]);
+  }, [editor, editable, initialMarkdown, onInitialMarkdownUsed]);
 
   // Tell the others when this person last typed, so they show as editing or just viewing.
   useEffect(() => {
@@ -86,14 +93,16 @@ export function DocEditor({ ydoc, provider, user, initialMarkdown, onInitialMark
   if (!editor) return null;
   return (
     <>
-      <div className="toolbar-wrap">
-        <Toolbar editor={editor} />
-      </div>
+      {editable && (
+        <div className="toolbar-wrap">
+          <Toolbar editor={editor} />
+        </div>
+      )}
       <div
         className="canvas"
         onMouseDown={(e) => {
           // Clicking the grey area around the page puts the cursor at the end, like Docs.
-          if (e.target === e.currentTarget) {
+          if (editable && e.target === e.currentTarget) {
             e.preventDefault();
             editor.commands.focus('end');
           }

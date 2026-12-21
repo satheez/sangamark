@@ -88,6 +88,12 @@ beforeAll(async () => {
     payload: { parentId: null, type: 'doc', title: 'Shared plan' },
   });
   docId = doc.json().id;
+  await app.inject({
+    method: 'PUT',
+    url: `/api/nodes/${docId}/sharing/grants`,
+    headers: auth,
+    payload: { principalType: 'user', principalId: memberId, role: 'editor' },
+  });
 });
 
 afterAll(async () => {

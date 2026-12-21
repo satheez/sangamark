@@ -1,4 +1,5 @@
-import type { TreeNode, TrashItem, User, UserRef } from '@sangamark/shared';
+import type { Role, TreeNode, TrashItem, User, UserRef } from '@sangamark/shared';
+import { roleName } from './access.js';
 
 /** SQL that selects a user with the names of who created and last updated it. */
 export const USER_SELECT = `
@@ -48,11 +49,14 @@ export function toUser(r: UserRow): User {
 
 /** SQL that selects nodes with creator and last-editor names. Alias: n. */
 export const NODE_SELECT = `
-  SELECT n.id, n.parent_id, n.type, n.title, n.position, n.owner_id,
+  SELECT n.id, n.parent_id, n.type, n.title, n.position, n.owner_id, ow.name AS owner_name,
+         n.is_restricted, n.editors_can_share,
+         EXISTS (SELECT 1 FROM permissions p WHERE p.node_id = n.id AND p.deleted_at IS NULL) AS shared,
          n.created_at, n.created_by, cb.name AS created_by_name,
          n.updated_at, n.updated_by, ub.name AS updated_by_name,
          n.deleted_at, n.deleted_by, db.name AS deleted_by_name
     FROM nodes n
+    LEFT JOIN users ow ON ow.id = n.owner_id
     LEFT JOIN users cb ON cb.id = n.created_by
     LEFT JOIN users ub ON ub.id = n.updated_by
     LEFT JOIN users db ON db.id = n.deleted_by`;
@@ -64,6 +68,10 @@ export interface NodeRow {
   title: string;
   position: string;
   owner_id: string;
+  owner_name: string | null;
+  is_restricted: boolean;
+  editors_can_share: boolean;
+  shared: boolean;
   created_at: Date;
   created_by: string | null;
   created_by_name: string | null;
@@ -75,7 +83,9 @@ export interface NodeRow {
   deleted_by_name: string | null;
 }
 
-export function toNode(r: NodeRow): TreeNode {
+/** `rank` is the signed-in person's access (see access.ts). */
+export function toNode(r: NodeRow, rank: number): TreeNode {
+  const role: Role = roleName(rank);
   return {
     id: r.id,
     parentId: r.parent_id,
@@ -83,6 +93,9 @@ export function toNode(r: NodeRow): TreeNode {
     title: r.title,
     position: r.position,
     ownerId: r.owner_id,
+    owner: ref(r.owner_id, r.owner_name),
+    role,
+    shared: r.shared,
     createdAt: r.created_at.toISOString(),
     createdBy: ref(r.created_by, r.created_by_name),
     updatedAt: r.updated_at.toISOString(),
@@ -90,9 +103,9 @@ export function toNode(r: NodeRow): TreeNode {
   };
 }
 
-export function toTrashItem(r: NodeRow & { child_count: string | number }): TrashItem {
+export function toTrashItem(r: NodeRow & { child_count: string | number; rank: number }): TrashItem {
   return {
-    ...toNode(r),
+    ...toNode(r, Number(r.rank)),
     deletedAt: (r.deleted_at as Date).toISOString(),
     deletedBy: ref(r.deleted_by, r.deleted_by_name),
     childCount: Number(r.child_count),

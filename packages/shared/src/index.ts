@@ -9,6 +9,16 @@ export type UserRole = z.infer<typeof UserRole>;
 export const NodeType = z.enum(['folder', 'doc']);
 export type NodeType = z.infer<typeof NodeType>;
 
+/** A person's access to a document or folder, lowest to highest. */
+export const Role = z.enum(['viewer', 'commenter', 'editor', 'owner']);
+export type Role = z.infer<typeof Role>;
+/** Roles that can be granted (ownership is transferred, not granted). */
+export const GrantRole = z.enum(['viewer', 'commenter', 'editor']);
+export type GrantRole = z.infer<typeof GrantRole>;
+
+export const ROLE_RANK: Record<Role, number> = { viewer: 1, commenter: 2, editor: 3, owner: 4 };
+export const atLeast = (role: Role | undefined, min: Role) => !!role && ROLE_RANK[role] >= ROLE_RANK[min];
+
 const email = z.string().trim().toLowerCase().pipe(z.email()).pipe(z.string().max(254));
 const password = z.string().min(10, 'Use at least 10 characters').max(200);
 const personName = z.string().trim().min(1).max(120);
@@ -59,6 +69,31 @@ export const MoveNodeBody = z.object({
 });
 export type MoveNodeBody = z.infer<typeof MoveNodeBody>;
 
+export const GrantBody = z.discriminatedUnion('principalType', [
+  z.object({ principalType: z.literal('user'), principalId: uuid, role: GrantRole }),
+  z.object({ principalType: z.literal('group'), principalId: uuid, role: GrantRole }),
+  z.object({ principalType: z.literal('everyone'), role: GrantRole }),
+]);
+export type GrantBody = z.infer<typeof GrantBody>;
+
+export const UpdateSharingBody = z.object({
+  /** Access for anyone signed in to this server who has the link; null turns it off. */
+  linkRole: GrantRole.nullable().optional(),
+  /** Stop inheriting access from the folders above (owner only). */
+  isRestricted: z.boolean().optional(),
+  /** Let editors share with others (owner only). */
+  editorsCanShare: z.boolean().optional(),
+});
+export type UpdateSharingBody = z.infer<typeof UpdateSharingBody>;
+
+export const TransferOwnerBody = z.object({ userId: uuid });
+
+export const GroupBody = z.object({
+  name: z.string().trim().min(1).max(80),
+  description: z.string().trim().max(300).optional(),
+});
+export const GroupMembersBody = z.object({ userIds: z.array(uuid).max(1000) });
+
 export const SaveDocBody = z.object({
   /** Base64 Yjs update; merged into the stored document (and into open editors). */
   update: z.string().max(20_000_000),
@@ -98,6 +133,11 @@ export interface TreeNode {
   title: string;
   position: string;
   ownerId: string;
+  owner: UserRef | null;
+  /** The signed-in person's role on this item. */
+  role: Role;
+  /** Shared with anyone besides the owner, directly on this item. */
+  shared: boolean;
   createdAt: string;
   createdBy: UserRef | null;
   updatedAt: string;
@@ -117,6 +157,50 @@ export interface DocContent {
   state: string;
   stateUpdatedAt: string | null;
   stateUpdatedBy: UserRef | null;
+}
+
+export interface Principal {
+  type: 'user' | 'group' | 'everyone' | 'link';
+  id: string | null;
+  name: string;
+  email?: string;
+}
+
+export interface Grant {
+  id: string;
+  principal: Principal;
+  role: GrantRole;
+  /** Set when the access comes from a folder above. */
+  inheritedFrom: { id: string; title: string } | null;
+  grantedBy: UserRef | null;
+  grantedAt: string;
+}
+
+export interface Sharing {
+  node: TreeNode;
+  owner: UserRef & { email: string | null };
+  grants: Grant[];
+  linkRole: GrantRole | null;
+  isRestricted: boolean;
+  editorsCanShare: boolean;
+  /** Whether the signed-in person can change sharing. */
+  canManage: boolean;
+}
+
+export interface DirectoryEntry {
+  users: { id: string; name: string; email: string }[];
+  groups: { id: string; name: string; memberCount: number }[];
+}
+
+export interface Group {
+  id: string;
+  name: string;
+  description: string;
+  members: { id: string; name: string; email: string }[];
+  createdAt: string;
+  createdBy: UserRef | null;
+  updatedAt: string;
+  updatedBy: UserRef | null;
 }
 
 export interface PresenceUser {

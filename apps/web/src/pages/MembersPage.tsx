@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { UserPlus } from 'lucide-react';
-import type { User } from '@sangamark/shared';
+import { Pencil, Trash2, UserPlus, Users } from 'lucide-react';
+import type { Group, User } from '@sangamark/shared';
 import { api, errorMessage } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { timeAgo } from '../lib/time';
 import { Avatar } from '../components/Avatar';
+import { Modal } from '../components/Modal';
 import { useToast } from '../components/Toast';
 
 export function MembersPage() {
@@ -34,16 +35,7 @@ export function MembersPage() {
     }
   }
 
-  async function remove(u: User) {
-    if (!confirm(`Remove ${u.name}? They are signed out and can no longer sign in. Their name stays on what they wrote.`)) return;
-    try {
-      await api(`/api/users/${u.id}`, { method: 'DELETE' });
-      toast.info(`${u.name} removed`);
-      await load();
-    } catch (err) {
-      toast.error(errorMessage(err));
-    }
-  }
+  const [removing, setRemoving] = useState<User | null>(null);
 
   return (
     <div className="content-page">
@@ -108,7 +100,7 @@ export function MembersPage() {
                       <button className="btn small" onClick={() => void update(u, { disabled: !u.disabled })}>
                         {u.disabled ? 'Enable' : 'Disable'}
                       </button>
-                      <button className="btn small danger-text" onClick={() => void remove(u)}>
+                      <button className="btn small danger-text" onClick={() => setRemoving(u)}>
                         Remove
                       </button>
                     </>
@@ -119,7 +111,235 @@ export function MembersPage() {
           </tbody>
         </table>
       )}
+
+      {users && <GroupsSection users={users.filter((u) => !u.disabled)} />}
+
+      {removing && users && me && (
+        <RemoveMember
+          user={removing}
+          heirs={users.filter((u) => u.id !== removing.id && !u.disabled)}
+          defaultHeir={me.id}
+          onClose={() => setRemoving(null)}
+          onDone={() => {
+            setRemoving(null);
+            void load();
+          }}
+        />
+      )}
     </div>
+  );
+}
+
+function RemoveMember({
+  user,
+  heirs,
+  defaultHeir,
+  onClose,
+  onDone,
+}: {
+  user: User;
+  heirs: User[];
+  defaultHeir: string;
+  onClose: () => void;
+  onDone: () => void;
+}) {
+  const toast = useToast();
+  const [heir, setHeir] = useState(defaultHeir);
+  const [busy, setBusy] = useState(false);
+  async function submit() {
+    setBusy(true);
+    try {
+      await api(`/api/users/${user.id}?transferTo=${heir}`, { method: 'DELETE' });
+      toast.info(`${user.name} removed`);
+      onDone();
+    } catch (err) {
+      toast.error(errorMessage(err));
+      setBusy(false);
+    }
+  }
+  return (
+    <Modal
+      title={`Remove ${user.name}?`}
+      onClose={onClose}
+      footer={
+        <>
+          <span className="spacer" />
+          <button className="btn" onClick={onClose}>Cancel</button>
+          <button className="btn primary" disabled={busy} onClick={() => void submit()}>Remove member</button>
+        </>
+      }
+    >
+      <p>They are signed out everywhere and can no longer sign in. Their name stays on everything they wrote.</p>
+      <label className="form">
+        <span>Give their documents and folders to</span>
+        <select value={heir} onChange={(e) => setHeir(e.target.value)}>
+          {heirs.map((h) => (
+            <option key={h.id} value={h.id}>{h.name} ({h.email})</option>
+          ))}
+        </select>
+      </label>
+    </Modal>
+  );
+}
+
+function GroupsSection({ users }: { users: User[] }) {
+  const toast = useToast();
+  const [groups, setGroups] = useState<Group[] | null>(null);
+  const [editing, setEditing] = useState<Group | 'new' | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      setGroups(await api<Group[]>('/api/groups'));
+    } catch (err) {
+      toast.error(errorMessage(err));
+    }
+  }, [toast]);
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  async function remove(g: Group) {
+    if (!confirm(`Delete the group "${g.name}"? Anything shared with the group stops being shared with its members.`)) return;
+    try {
+      await api(`/api/groups/${g.id}`, { method: 'DELETE' });
+      await load();
+    } catch (err) {
+      toast.error(errorMessage(err));
+    }
+  }
+
+  return (
+    <section className="groups">
+      <div className="page-head">
+        <div>
+          <h2>Groups</h2>
+          <p className="muted small">Share with a whole team in one step.</p>
+        </div>
+        <button className="btn" onClick={() => setEditing('new')}>
+          <Users size={16} /> New group
+        </button>
+      </div>
+      {groups && groups.length === 0 && <p className="muted">No groups yet.</p>}
+      {groups && groups.length > 0 && (
+        <table className="table">
+          <thead>
+            <tr>
+              <th>Group</th>
+              <th>Members</th>
+              <th>Last changed</th>
+              <th aria-label="Actions" />
+            </tr>
+          </thead>
+          <tbody>
+            {groups.map((g) => (
+              <tr key={g.id}>
+                <td>
+                  <strong>{g.name}</strong>
+                  {g.description && <><br /><span className="muted small">{g.description}</span></>}
+                </td>
+                <td className="small">
+                  {g.members.length === 0 ? <span className="muted">No members</span> : g.members.map((m) => m.name).join(', ')}
+                </td>
+                <td className="small">
+                  {g.updatedBy?.name ?? '—'}
+                  <br />
+                  <span className="muted">{timeAgo(g.updatedAt)}</span>
+                </td>
+                <td className="actions">
+                  <button className="icon-btn" aria-label={`Edit ${g.name}`} title="Edit" onClick={() => setEditing(g)}>
+                    <Pencil size={16} />
+                  </button>
+                  <button className="icon-btn" aria-label={`Delete ${g.name}`} title="Delete" onClick={() => void remove(g)}>
+                    <Trash2 size={16} />
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {editing && (
+        <GroupEditor
+          group={editing === 'new' ? null : editing}
+          users={users}
+          onClose={() => setEditing(null)}
+          onSaved={() => {
+            setEditing(null);
+            void load();
+          }}
+        />
+      )}
+    </section>
+  );
+}
+
+function GroupEditor({
+  group,
+  users,
+  onClose,
+  onSaved,
+}: {
+  group: Group | null;
+  users: User[];
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const toast = useToast();
+  const [name, setName] = useState(group?.name ?? '');
+  const [description, setDescription] = useState(group?.description ?? '');
+  const [members, setMembers] = useState<Set<string>>(new Set(group?.members.map((m) => m.id) ?? []));
+  const [busy, setBusy] = useState(false);
+
+  async function save(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      const saved = group
+        ? await api<Group>(`/api/groups/${group.id}`, { method: 'PATCH', body: { name, description } })
+        : await api<Group>('/api/groups', { method: 'POST', body: { name, description } });
+      await api(`/api/groups/${saved.id}/members`, { method: 'PUT', body: { userIds: [...members] } });
+      onSaved();
+    } catch (err) {
+      toast.error(errorMessage(err));
+      setBusy(false);
+    }
+  }
+
+  const toggle = (id: string) =>
+    setMembers((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+
+  return (
+    <Modal title={group ? `Edit ${group.name}` : 'New group'} onClose={onClose}>
+      <form className="form" onSubmit={save}>
+        <label>
+          Name
+          <input value={name} onChange={(e) => setName(e.target.value)} required maxLength={80} />
+        </label>
+        <label>
+          Description <span className="hint">(optional)</span>
+          <input value={description} onChange={(e) => setDescription(e.target.value)} maxLength={300} />
+        </label>
+        <fieldset className="member-picker">
+          <legend>Members ({members.size})</legend>
+          {users.map((u) => (
+            <label key={u.id} className="check">
+              <input type="checkbox" checked={members.has(u.id)} onChange={() => toggle(u.id)} />
+              <Avatar name={u.name} seed={u.id} size={22} />
+              {u.name} <span className="muted small">{u.email}</span>
+            </label>
+          ))}
+        </fieldset>
+        <div className="form-actions">
+          <button type="button" className="btn" onClick={onClose}>Cancel</button>
+          <button className="btn primary" disabled={busy || !name.trim()}>{busy ? 'Saving…' : 'Save group'}</button>
+        </div>
+      </form>
+    </Modal>
   );
 }
 

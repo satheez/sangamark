@@ -11,7 +11,7 @@ import type { RouteDeps } from './types.js';
 
 const IdParams = z.object({ id: z.uuid() });
 
-export async function userRoutes(app: FastifyInstance, { db, guards, collab }: RouteDeps) {
+export async function userRoutes(app: FastifyInstance, { db, guards, collab, bus }: RouteDeps) {
   const admin = { preHandler: guards.requireAdmin };
 
   /** Live users that the given change would leave as active admins. */
@@ -78,19 +78,47 @@ export async function userRoutes(app: FastifyInstance, { db, guards, collab }: R
     return toUser(row!);
   });
 
-  /** Soft delete: the account stops working but its name stays on everything it created or edited. */
+  /**
+   * Soft delete: the account stops working but its name stays on everything it created or edited.
+   * Their files pass to `transferTo` (default: the admin removing them) so nothing is left without an owner.
+   */
   app.delete('/api/users/:id', admin, async (req) => {
     const me = currentUser(req);
     const { id } = IdParams.parse(req.params);
+    const { transferTo = me.id } = z.object({ transferTo: z.uuid().optional() }).parse(req.query);
     if (id === me.id) throw badRequest('You cannot remove your own account', 'self_delete');
     const target = await one<{ id: string }>(db, `SELECT id FROM users WHERE id = $1 AND deleted_at IS NULL`, [id]);
     if (!target) throw notFound('User not found');
     if ((await activeAdminCount(id)) === 0) throw badRequest('The server needs at least one active admin', 'last_admin');
+    if (transferTo === id) throw badRequest('Choose someone else to receive their files', 'bad_transfer');
+    const heir = await one(db, `SELECT 1 FROM users WHERE id = $1 AND deleted_at IS NULL AND disabled_at IS NULL`, [transferTo]);
+    if (!heir) throw badRequest('The person receiving their files must be an active member', 'bad_transfer');
     await tx(db, async (c) => {
       await c.query(`UPDATE users SET deleted_at = now(), deleted_by = $2 WHERE id = $1`, [id, me.id]);
       await endAllSessions(c, id, me.id);
-      await audit(c, { action: 'user.deleted', actorId: me.id, targetType: 'user', targetId: id, ip: req.ip });
+      const moved = await c.query(
+        `UPDATE nodes SET owner_id = $2, updated_at = now(), updated_by = $3 WHERE owner_id = $1`,
+        [id, transferTo, me.id],
+      );
+      await c.query(
+        `UPDATE permissions SET deleted_at = now(), deleted_by = $2
+          WHERE principal_type = 'user' AND principal_id = $1 AND deleted_at IS NULL`,
+        [id, me.id],
+      );
+      await c.query(
+        `UPDATE group_members SET deleted_at = now(), deleted_by = $2 WHERE user_id = $1 AND deleted_at IS NULL`,
+        [id, me.id],
+      );
+      await audit(c, {
+        action: 'user.deleted',
+        actorId: me.id,
+        targetType: 'user',
+        targetId: id,
+        ip: req.ip,
+        details: { filesTransferredTo: transferTo, files: moved.rowCount },
+      });
     });
+    bus.publish({ type: 'tree' });
     collab.closeUser(id);
     return { ok: true };
   });

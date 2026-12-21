@@ -3,6 +3,7 @@ import { z } from 'zod';
 import * as Y from 'yjs';
 import { ydocToMarkdown } from '@sangamark/editor';
 import { SaveDocBody, type DocContent } from '@sangamark/shared';
+import { RANK, requireRank } from '../access.js';
 import { currentUser } from '../auth.js';
 import { one } from '../db.js';
 import { badRequest, notFound } from '../errors.js';
@@ -19,16 +20,20 @@ const IdParams = z.object({ id: z.uuid() });
 export async function docRoutes(app: FastifyInstance, { db, guards, collab }: RouteDeps) {
   const signedIn = { preHandler: guards.requireUser };
 
-  async function liveDoc(id: string): Promise<NodeRow> {
+  async function liveDoc(id: string, userId: string, min: number): Promise<{ node: NodeRow; rank: number }> {
     const node = await one<NodeRow>(db, `${NODE_SELECT} WHERE n.id = $1 AND n.deleted_at IS NULL`, [id]);
     if (!node) throw notFound('This document no longer exists');
+    const rank = await requireRank(db, userId, id, min, {
+      withLink: true,
+      message: 'You can view this document but not edit it',
+    });
     if (node.type !== 'doc') throw badRequest('This is a folder, not a document', 'not_a_doc');
-    return node;
+    return { node, rank };
   }
 
   app.get('/api/docs/:id', signedIn, async (req): Promise<DocContent> => {
     const { id } = IdParams.parse(req.params);
-    const node = await liveDoc(id);
+    const { node, rank } = await liveDoc(id, currentUser(req).id, RANK.viewer);
     const state = await collab.readState(id);
     const meta = await one<{ updated_at: Date; updated_by: string | null; name: string | null }>(
       db,
@@ -37,7 +42,7 @@ export async function docRoutes(app: FastifyInstance, { db, guards, collab }: Ro
       [id],
     );
     return {
-      node: toNode(node),
+      node: toNode(node, rank),
       state: state ? Buffer.from(state).toString('base64') : '',
       stateUpdatedAt: meta?.updated_at.toISOString() ?? null,
       stateUpdatedBy: meta ? ref(meta.updated_by, meta.name) : null,
@@ -49,7 +54,7 @@ export async function docRoutes(app: FastifyInstance, { db, guards, collab }: Ro
     const me = currentUser(req);
     const { id } = IdParams.parse(req.params);
     const body = SaveDocBody.parse(req.body);
-    await liveDoc(id);
+    await liveDoc(id, me.id, RANK.editor);
     const update = new Uint8Array(Buffer.from(body.update, 'base64'));
     try {
       Y.applyUpdate(new Y.Doc(), update); // reject garbage before it reaches open editors
@@ -68,7 +73,7 @@ export async function docRoutes(app: FastifyInstance, { db, guards, collab }: Ro
   /** The document as a .md file. */
   app.get('/api/docs/:id/markdown', signedIn, async (req, reply) => {
     const { id } = IdParams.parse(req.params);
-    const node = await liveDoc(id);
+    const { node } = await liveDoc(id, currentUser(req).id, RANK.viewer);
     let markdown = '';
     const open = collab.hocuspocus.documents.get(id);
     if (open) markdown = ydocToMarkdown(open);

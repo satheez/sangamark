@@ -9,6 +9,8 @@ import { makeGuards } from './auth.js';
 import { createCollab } from './collab.js';
 import { EventBus, Presence } from './events.js';
 import { eventRoutes } from './routes/events.js';
+import { groupRoutes } from './routes/groups.js';
+import { sharingRoutes } from './routes/sharing.js';
 import type { Config } from './config.js';
 import type { Db } from './db.js';
 import { HttpError } from './errors.js';
@@ -87,6 +89,8 @@ export async function buildApp(config: Config, db: Db, opts: { logger?: boolean 
     await authRoutes(api, deps);
     await userRoutes(api, deps);
     await nodeRoutes(api, deps);
+    await sharingRoutes(api, deps);
+    await groupRoutes(api, deps);
     await docRoutes(api, deps);
   });
 

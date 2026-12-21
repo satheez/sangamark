@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import type { WorkspaceEvent } from '@sangamark/shared';
+import { visibleRanks } from '../access.js';
 import { authenticateToken, currentUser } from '../auth.js';
 import type { RouteDeps } from './types.js';
 
@@ -28,12 +29,32 @@ export async function eventRoutes(app: FastifyInstance, { db, config, guards, bu
       'x-accel-buffering': 'no',
     });
 
-    const send = (e: WorkspaceEvent | { type: 'hello'; presence: Record<string, unknown> }) => {
+    const write = (e: WorkspaceEvent | { type: 'hello'; presence: Record<string, unknown> }) => {
       res.write(`data: ${JSON.stringify(e)}\n\n`);
     };
-    send({ type: 'hello', presence: presence.snapshot() });
+    // Only tell people about documents they can see.
+    let visible = await visibleRanks(db, me.id);
+    let refreshing: ReturnType<typeof setTimeout> | null = null;
+    const refreshVisible = () => {
+      if (refreshing) return;
+      refreshing = setTimeout(async () => {
+        refreshing = null;
+        visible = await visibleRanks(db, me.id).catch(() => visible);
+      }, 100);
+    };
+    const snapshot = Object.fromEntries(Object.entries(presence.snapshot()).filter(([docId]) => visible.has(docId)));
+    write({ type: 'hello', presence: snapshot });
 
-    const unsubscribe = bus.subscribe(send);
+    const unsubscribe = bus.subscribe((e) => {
+      if (e.type === 'tree') {
+        refreshVisible();
+        write(e);
+      } else if (e.type === 'node') {
+        if (visible.has(e.id)) write(e);
+      } else if (e.type === 'presence') {
+        if (visible.has(e.docId)) write(e);
+      }
+    });
     const heartbeat = setInterval(() => res.write(': ping\n\n'), HEARTBEAT_MS);
     // End the stream when the sign-in ends; the client reconnects with a fresh token.
     const recheck = setInterval(async () => {
@@ -47,6 +68,7 @@ export async function eventRoutes(app: FastifyInstance, { db, config, guards, bu
       closed = true;
       open.delete(close);
       unsubscribe();
+      if (refreshing) clearTimeout(refreshing);
       clearInterval(heartbeat);
       clearInterval(recheck);
       res.end();

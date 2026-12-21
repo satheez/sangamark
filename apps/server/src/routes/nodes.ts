@@ -3,6 +3,7 @@ import type { PoolClient } from 'pg';
 import { z } from 'zod';
 import { generateKeyBetween } from 'fractional-indexing';
 import { CreateNodeBody, MoveNodeBody, RenameNodeBody } from '@sangamark/shared';
+import { RANK, rankOf, requireRank, visibleRanks } from '../access.js';
 import { currentUser } from '../auth.js';
 import { audit } from '../audit.js';
 import { many, one, tx, type Queryable } from '../db.js';
@@ -23,25 +24,33 @@ async function getLiveNode(db: Queryable, id: string): Promise<NodeRow> {
   return row;
 }
 
-async function assertFolder(db: Queryable, parentId: string | null): Promise<void> {
-  if (parentId === null) return;
-  const parent = await one<{ type: string }>(
-    db,
-    `SELECT type FROM nodes WHERE id = $1 AND deleted_at IS NULL`,
-    [parentId],
-  );
+/** The target folder must exist, be a folder, and the user must be able to edit inside it. */
+async function assertWritableFolder(db: Queryable, userId: string, parentId: string | null): Promise<void> {
+  if (parentId === null) return; // your own top level
+  const parent = await one<{ type: string }>(db, `SELECT type FROM nodes WHERE id = $1 AND deleted_at IS NULL`, [parentId]);
   if (!parent) throw notFound('That folder no longer exists');
   if (parent.type !== 'folder') throw badRequest('Items can only go inside folders', 'not_a_folder');
+  await requireRank(db, userId, parentId, RANK.editor, { message: 'You can only view that folder, not add to it' });
 }
 
-/** Fractional-index key for slot `index` among a parent's live children, skipping `excludeId`. */
-async function positionAt(db: Queryable, parentId: string | null, index: number | undefined, excludeId?: string) {
+/**
+ * Fractional-index key for slot `index` among a parent's live children, skipping `excludeId`.
+ * At the top level the siblings are the owner's own top-level items ("My documents").
+ */
+async function positionAt(
+  db: Queryable,
+  parentId: string | null,
+  index: number | undefined,
+  excludeId: string | undefined,
+  ownerId: string,
+) {
   const siblings = await many<{ position: string }>(
     db,
     `SELECT position FROM nodes
       WHERE parent_id IS NOT DISTINCT FROM $1 AND deleted_at IS NULL AND ($2::uuid IS NULL OR id <> $2)
+        AND ($1::uuid IS NOT NULL OR owner_id = $3)
       ORDER BY position`,
-    [parentId, excludeId ?? null],
+    [parentId, excludeId ?? null, ownerId],
   );
   const i = index === undefined ? siblings.length : Math.min(index, siblings.length);
   return generateKeyBetween(siblings[i - 1]?.position ?? null, siblings[i]?.position ?? null);
@@ -51,15 +60,50 @@ export async function nodeRoutes(app: FastifyInstance, { db, guards, bus, collab
   const signedIn = { preHandler: guards.requireUser };
   const treeChanged = () => bus.publish({ type: 'tree' });
 
-  /** The whole live tree as a flat list; clients nest it by parentId and position. */
-  app.get('/api/nodes', signedIn, async () => {
-    const rows = await many<NodeRow>(db, `${NODE_SELECT} WHERE n.deleted_at IS NULL ORDER BY n.parent_id NULLS FIRST, n.position`);
-    return rows.map(toNode);
+  async function nodeFor(userId: string, id: string, withLink = false) {
+    const row = await getLiveNode(db, id);
+    const rank = await rankOf(db, userId, id, withLink);
+    if (rank === 0) throw notFound('This item no longer exists or is not shared with you');
+    return toNode(row, rank);
+  }
+
+  async function childDocIds(id: string): Promise<string[]> {
+    const rows = await many<{ id: string }>(
+      db,
+      `WITH RECURSIVE sub AS (
+         SELECT id, type FROM nodes WHERE parent_id = $1
+         UNION ALL
+         SELECT n.id, n.type FROM nodes n JOIN sub ON n.parent_id = sub.id
+       ) SELECT id FROM sub WHERE type = 'doc'`,
+      [id],
+    );
+    return rows.map((r) => r.id);
+  }
+
+  /**
+   * Everything the user can see, as a flat list. An item whose folder they
+   * cannot see is listed with parentId null, at the top of their tree.
+   */
+  app.get('/api/nodes', signedIn, async (req) => {
+    const me = currentUser(req);
+    const ranks = await visibleRanks(db, me.id);
+    if (ranks.size === 0) return [];
+    const rows = await many<NodeRow>(
+      db,
+      `${NODE_SELECT} WHERE n.id = ANY($1::uuid[]) ORDER BY n.parent_id NULLS FIRST, n.position`,
+      [[...ranks.keys()]],
+    );
+    return rows.map((r) => {
+      const node = toNode(r, ranks.get(r.id) ?? 0);
+      if (node.parentId && !ranks.has(node.parentId)) node.parentId = null;
+      return node;
+    });
   });
 
+  /** One item, including items reached through "anyone with the link". */
   app.get('/api/nodes/:id', signedIn, async (req) => {
     const { id } = IdParams.parse(req.params);
-    return toNode(await getLiveNode(db, id));
+    return nodeFor(currentUser(req).id, id, true);
   });
 
   app.post('/api/nodes', signedIn, async (req) => {
@@ -68,8 +112,8 @@ export async function nodeRoutes(app: FastifyInstance, { db, guards, bus, collab
     const id = newId();
     await tx(db, async (c) => {
       await lockTree(c);
-      await assertFolder(c, body.parentId);
-      const position = await positionAt(c, body.parentId, body.index);
+      await assertWritableFolder(c, me.id, body.parentId);
+      const position = await positionAt(c, body.parentId, body.index, undefined, me.id);
       await c.query(
         `INSERT INTO nodes (id, parent_id, type, title, position, owner_id, created_by, updated_by)
          VALUES ($1, $2, $3, $4, $5, $6, $6, $6)`,
@@ -77,20 +121,18 @@ export async function nodeRoutes(app: FastifyInstance, { db, guards, bus, collab
       );
     });
     treeChanged();
-    return toNode(await getLiveNode(db, id));
+    return nodeFor(me.id, id);
   });
 
   app.patch('/api/nodes/:id', signedIn, async (req) => {
     const me = currentUser(req);
     const { id } = IdParams.parse(req.params);
     const body = RenameNodeBody.parse(req.body);
-    const res = await db.query(
-      `UPDATE nodes SET title = $2, updated_at = now(), updated_by = $3 WHERE id = $1 AND deleted_at IS NULL`,
-      [id, body.title, me.id],
-    );
-    if (res.rowCount === 0) throw notFound('This item no longer exists');
+    await getLiveNode(db, id);
+    await requireRank(db, me.id, id, RANK.editor, { withLink: true, message: 'Only editors can rename this' });
+    await db.query(`UPDATE nodes SET title = $2, updated_at = now(), updated_by = $3 WHERE id = $1`, [id, body.title, me.id]);
     treeChanged();
-    return toNode(await getLiveNode(db, id));
+    return nodeFor(me.id, id, true);
   });
 
   app.post('/api/nodes/:id/move', signedIn, async (req) => {
@@ -99,9 +141,20 @@ export async function nodeRoutes(app: FastifyInstance, { db, guards, bus, collab
     const body = MoveNodeBody.parse(req.body);
     await tx(db, async (c) => {
       await lockTree(c);
-      await getLiveNode(c, id);
+      const node = await getLiveNode(c, id);
+      const rank = await requireRank(c, me.id, id, RANK.editor, { message: 'Only editors can move this' });
       if (body.parentId === id) throw badRequest('A folder cannot go inside itself', 'cycle');
-      await assertFolder(c, body.parentId);
+      // Taking something out of a folder needs edit rights on that folder too.
+      if (node.parent_id && node.parent_id !== body.parentId) {
+        const fromRank = await rankOf(c, me.id, node.parent_id);
+        if (fromRank < RANK.editor) {
+          throw forbidden('You can only view the folder this is in, so you cannot move it out');
+        }
+      }
+      if (body.parentId === null && node.parent_id !== null && rank < RANK.owner) {
+        throw forbidden('Only the owner can move this to the top level');
+      }
+      await assertWritableFolder(c, me.id, body.parentId);
       if (body.parentId) {
         const cycle = await one(
           c,
@@ -114,14 +167,16 @@ export async function nodeRoutes(app: FastifyInstance, { db, guards, bus, collab
         );
         if (cycle) throw badRequest('A folder cannot go inside one of its own folders', 'cycle');
       }
-      const position = await positionAt(c, body.parentId, body.index, id);
+      const position = await positionAt(c, body.parentId, body.index, id, node.owner_id);
       await c.query(
         `UPDATE nodes SET parent_id = $2, position = $3, updated_at = now(), updated_by = $4 WHERE id = $1`,
         [id, body.parentId, position, me.id],
       );
     });
+    // Access may differ in the new folder.
+    await collab.refreshDocuments([id, ...(await childDocIds(id))]);
     treeChanged();
-    return toNode(await getLiveNode(db, id));
+    return nodeFor(me.id, id);
   });
 
   /** Soft delete: the item and everything inside it go to Trash together. */
@@ -131,6 +186,7 @@ export async function nodeRoutes(app: FastifyInstance, { db, guards, bus, collab
     const removed = await tx(db, async (c) => {
       await lockTree(c);
       const node = await getLiveNode(c, id);
+      await requireRank(c, me.id, id, RANK.editor, { withLink: true, message: 'Only editors can move this to Trash' });
       const res = await c.query<{ id: string }>(
         `WITH RECURSIVE sub AS (
            SELECT id FROM nodes WHERE id = $1 AND deleted_at IS NULL
@@ -156,16 +212,22 @@ export async function nodeRoutes(app: FastifyInstance, { db, guards, bus, collab
     return { ok: true, items: removed.length };
   });
 
-  /** Items deleted on their own (not as part of a deleted folder), newest first. */
-  app.get('/api/trash', signedIn, async () => {
-    const rows = await many<NodeRow & { child_count: string }>(
+  /** Items deleted on their own (not as part of a deleted folder) that the user could edit, newest first. */
+  app.get('/api/trash', signedIn, async (req) => {
+    const me = currentUser(req);
+    const rows = await many<NodeRow & { child_count: string; rank: number }>(
       db,
-      `SELECT t.*, (SELECT count(*) - 1 FROM nodes d
-                     WHERE d.deleted_at = t.deleted_at AND d.deleted_by IS NOT DISTINCT FROM t.deleted_by) AS child_count
-         FROM (${NODE_SELECT}
-               WHERE n.deleted_at IS NOT NULL
-                 AND NOT EXISTS (SELECT 1 FROM nodes p WHERE p.id = n.parent_id AND p.deleted_at = n.deleted_at)) t
-        ORDER BY t.deleted_at DESC`,
+      `SELECT * FROM (
+         SELECT t.*, sm_role($1, t.id, false) AS rank,
+                (SELECT count(*) - 1 FROM nodes d
+                  WHERE d.deleted_at = t.deleted_at AND d.deleted_by IS NOT DISTINCT FROM t.deleted_by) AS child_count
+           FROM (${NODE_SELECT}
+                 WHERE n.deleted_at IS NOT NULL
+                   AND NOT EXISTS (SELECT 1 FROM nodes p WHERE p.id = n.parent_id AND p.deleted_at = n.deleted_at)) t
+       ) x
+       WHERE rank >= ${RANK.editor}
+       ORDER BY deleted_at DESC`,
+      [me.id],
     );
     return rows.map(toTrashItem);
   });
@@ -175,18 +237,19 @@ export async function nodeRoutes(app: FastifyInstance, { db, guards, bus, collab
     const { id } = IdParams.parse(req.params);
     await tx(db, async (c) => {
       await lockTree(c);
-      const node = await one<{ deleted_at: Date | null; parent_id: string | null; title: string; type: string }>(
+      const node = await one<{ deleted_at: Date | null; parent_id: string | null; title: string; type: string; owner_id: string }>(
         c,
-        `SELECT deleted_at, parent_id, title, type FROM nodes WHERE id = $1`,
+        `SELECT deleted_at, parent_id, title, type, owner_id FROM nodes WHERE id = $1`,
         [id],
       );
       if (!node?.deleted_at) throw notFound('This item is not in Trash');
+      await requireRank(c, me.id, id, RANK.editor, { message: 'Only editors can restore this' });
       // Back to its folder if that folder is still there, otherwise to the top level.
       const parentLive = node.parent_id
         ? await one(c, `SELECT 1 FROM nodes WHERE id = $1 AND deleted_at IS NULL`, [node.parent_id])
         : null;
       const parentId = parentLive ? node.parent_id : null;
-      const position = await positionAt(c, parentId, undefined, id);
+      const position = await positionAt(c, parentId, undefined, id, node.owner_id);
       // Compare timestamps inside SQL: a JS Date would drop the microseconds.
       await c.query(
         `WITH RECURSIVE root AS (SELECT id, deleted_at FROM nodes WHERE id = $1),
@@ -204,7 +267,7 @@ export async function nodeRoutes(app: FastifyInstance, { db, guards, bus, collab
       await audit(c, { action: 'node.restored', actorId: me.id, targetType: node.type, targetId: id, ip: req.ip, details: { title: node.title } });
     });
     treeChanged();
-    return toNode(await getLiveNode(db, id));
+    return nodeFor(me.id, id, true);
   });
 
   /** Removes an item from Trash for good. Only its owner or an admin can do this. */
@@ -213,13 +276,15 @@ export async function nodeRoutes(app: FastifyInstance, { db, guards, bus, collab
     const { id } = IdParams.parse(req.params);
     await tx(db, async (c) => {
       await lockTree(c);
-      const node = await one<{ deleted_at: Date | null; owner_id: string; title: string; type: string }>(
+      const node = await one<{ deleted_at: Date | null; title: string; type: string }>(
         c,
-        `SELECT deleted_at, owner_id, title, type FROM nodes WHERE id = $1`,
+        `SELECT deleted_at, title, type FROM nodes WHERE id = $1`,
         [id],
       );
       if (!node?.deleted_at) throw notFound('This item is not in Trash');
-      if (node.owner_id !== me.id && me.role !== 'admin') throw forbidden('Only the owner or an admin can delete this forever');
+      const rank = await rankOf(c, me.id, id);
+      if (rank === 0 && me.role !== 'admin') throw notFound('This item is not in Trash');
+      if (rank < RANK.owner && me.role !== 'admin') throw forbidden('Only the owner or an admin can delete this forever');
       await c.query(`DELETE FROM nodes WHERE id = $1`, [id]); // children and document content cascade
       await audit(c, { action: 'node.purged', actorId: me.id, targetType: node.type, targetId: id, ip: req.ip, details: { title: node.title } });
     });
