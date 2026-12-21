@@ -18,6 +18,8 @@ interface Props {
   ydoc: Y.Doc;
   /** False for Viewers and Commenters: the text is read-only and the toolbar is hidden. */
   editable: boolean;
+  /** Put the cursor in the text as soon as the editor is ready. */
+  focusOnReady?: boolean;
   /** Absent when a desktop app opens its offline copy. */
   provider: HocuspocusProvider | null;
   user: { name: string; color: string };
@@ -42,7 +44,7 @@ const LinkShortcut = Extension.create({
 
 const ACTIVITY_THROTTLE_MS = 10_000;
 
-export function DocEditor({ docId, ydoc, editable, provider, user, initialMarkdown, onInitialMarkdownUsed, onEditor }: Props) {
+export function DocEditor({ docId, ydoc, editable, focusOnReady, provider, user, initialMarkdown, onInitialMarkdownUsed, onEditor }: Props) {
   const editor = useEditor(
     {
       extensions: [
@@ -80,6 +82,10 @@ export function DocEditor({ docId, ydoc, editable, provider, user, initialMarkdo
   useEffect(() => {
     if (editor && editor.isEditable !== editable) editor.setEditable(editable);
   }, [editor, editable]);
+
+  useEffect(() => {
+    if (editor && focusOnReady && editable) editor.commands.focus('end');
+  }, [editor, focusOnReady, editable]);
 
   useEffect(() => {
     onEditor?.(editor);

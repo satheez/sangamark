@@ -52,6 +52,8 @@ function DocView({ id }: { id: string }) {
     failed: null,
   });
   const [editor, setEditor] = useState<Editor | null>(null);
+  /** Enter in the title before the body has loaded: put the cursor in the body once it is there. */
+  const [bodyFocusPending, setBodyFocusPending] = useState(false);
   const navState = location.state as { importMarkdown?: string; focusTitle?: boolean } | null;
   const [importMarkdown] = useState(() => navState?.importMarkdown ?? null);
 
@@ -134,8 +136,10 @@ function DocView({ id }: { id: string }) {
   // Items opened by link are not in the tree; fetch them on their own.
   const [linked, setLinked] = useState<TreeNode | null>(null);
   const inTree = ws.byId.get(id);
+  const wasInTree = useRef(false);
+  if (inTree) wasInTree.current = true;
   useEffect(() => {
-    if (inTree || ws.loading || offline) return;
+    if (inTree || ws.loading || offline || wasInTree.current) return;
     let cancelled = false;
     api<TreeNode>(`/api/nodes/${id}`)
       .then((n) => !cancelled && setLinked(n))
@@ -173,8 +177,6 @@ function DocView({ id }: { id: string }) {
   );
 
   // The document left the tree (moved to Trash by someone) while open.
-  const wasInTree = useRef(false);
-  if (inTree) wasInTree.current = true;
   const removedWhileOpen = wasInTree.current && !inTree && !ws.loading;
 
   if (status.failed || removedWhileOpen) {
@@ -226,6 +228,11 @@ function DocView({ id }: { id: string }) {
               id={id}
               title={node.title}
               readOnly={!canEdit}
+              onEnter={() => {
+                const body = document.querySelector('.doc-content') as HTMLElement | null;
+                if (body) body.focus();
+                else setBodyFocusPending(true);
+              }}
               autoFocus={!!navState?.focusTitle && !importMarkdown}
             />
           ) : (
@@ -325,6 +332,7 @@ function DocView({ id }: { id: string }) {
           docId={id}
           ydoc={session.ydoc}
           editable={canEdit}
+          focusOnReady={bodyFocusPending}
           provider={session.provider}
           user={{ name: user.name, color: userColor(user.id) }}
           initialMarkdown={importMarkdown}
@@ -365,7 +373,19 @@ function DocView({ id }: { id: string }) {
   );
 }
 
-function TitleInput({ id, title, autoFocus, readOnly }: { id: string; title: string; autoFocus: boolean; readOnly: boolean }) {
+function TitleInput({
+  id,
+  title,
+  autoFocus,
+  readOnly,
+  onEnter,
+}: {
+  id: string;
+  title: string;
+  autoFocus: boolean;
+  readOnly: boolean;
+  onEnter: () => void;
+}) {
   const ws = useWorkspace();
   const toast = useToast();
   const [value, setValue] = useState(title);
@@ -384,21 +404,38 @@ function TitleInput({ id, title, autoFocus, readOnly }: { id: string; title: str
     if (autoFocus) ref.current?.select();
   }, [autoFocus]);
 
-  async function commit() {
-    const next = value.trim();
+  const latest = useRef(value);
+  latest.current = value;
+
+  async function commit(text = latest.current) {
+    const next = text.trim();
     if (!next) {
-      setValue(saved.current);
+      if (document.activeElement !== ref.current) setValue(saved.current);
       return;
     }
     if (next === saved.current) return;
+    saved.current = next;
     try {
       await ws.rename(id, next);
-      saved.current = next;
     } catch (err) {
       toast.error(errorMessage(err));
-      setValue(saved.current);
     }
   }
+
+  // Save the title as people type (like Docs), and whatever is left when the page closes.
+  useEffect(() => {
+    if (readOnly) return;
+    const timer = setTimeout(() => void commit(value), 700);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- commit reads the latest value itself
+  }, [value, readOnly]);
+  useEffect(
+    () => () => {
+      if (!readOnly) void commit();
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only on leaving the page
+    [],
+  );
 
   return (
     <input
@@ -413,7 +450,9 @@ function TitleInput({ id, title, autoFocus, readOnly }: { id: string; title: str
       onKeyDown={(e) => {
         if (e.key === 'Enter') {
           e.preventDefault();
-          (document.querySelector('.doc-content') as HTMLElement | null)?.focus();
+          void commit();
+          e.currentTarget.blur();
+          onEnter();
         }
         if (e.key === 'Escape') {
           setValue(saved.current);
