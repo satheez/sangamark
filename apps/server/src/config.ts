@@ -12,6 +12,10 @@ export interface Config {
   /** Days a soft-deleted row stays before the purge job removes it. */
   trashRetentionDays: number;
   trustProxy: boolean;
+  /** Save a version after this long without edits (ms). */
+  versionQuietMs: number;
+  /** During long editing, save a version at least this often (ms). */
+  versionMaxMs: number;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -34,5 +38,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     webDist: env.WEB_DIST ?? null,
     trashRetentionDays: Number(env.TRASH_RETENTION_DAYS ?? 30),
     trustProxy: env.TRUST_PROXY !== 'false',
+    versionQuietMs: Number(env.VERSION_QUIET_MS ?? 5 * 60_000),
+    versionMaxMs: Number(env.VERSION_MAX_MS ?? 30 * 60_000),
   };
 }

@@ -168,6 +168,32 @@ LANGUAGE sql STABLE AS $fn$
 $fn$;
 `,
   },
+  {
+    id: '0004_versions_activity',
+    sql: `
+-- kind: auto | named | restore (after a restore) | before-restore | offline-merge
+CREATE TABLE versions (
+  ${STD},
+  node_id       uuid NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+  ydoc_snapshot bytea NOT NULL,
+  markdown      text NOT NULL DEFAULT '',
+  name          text,
+  kind          text NOT NULL CHECK (kind IN ('auto', 'named', 'restore', 'before-restore', 'offline-merge')),
+  contributors  uuid[] NOT NULL DEFAULT '{}'
+);
+CREATE INDEX versions_node_live ON versions (node_id, created_at DESC) WHERE deleted_at IS NULL;
+
+-- The changelog. Edits are grouped into sessions: created_at to updated_at.
+CREATE TABLE activity (
+  ${STD},
+  node_id uuid NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+  action  text NOT NULL,
+  details jsonb NOT NULL DEFAULT '{}'
+);
+CREATE INDEX activity_node_live ON activity (node_id, updated_at DESC) WHERE deleted_at IS NULL;
+CREATE INDEX activity_session ON activity (node_id, created_by, updated_at DESC) WHERE action = 'edited' AND deleted_at IS NULL;
+`,
+  },
 ];
 
 export async function migrate(db: Db): Promise<void> {

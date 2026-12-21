@@ -10,6 +10,8 @@ import { useMenu } from '../components/Menu';
 import { Avatar } from '../components/Avatar';
 import { ToastProvider, useToast } from '../components/Toast';
 import { ShareDialog } from '../components/ShareDialog';
+import { ActivityList } from '../components/ActivityList';
+import { Modal } from '../components/Modal';
 import { atLeast } from '@sangamark/shared';
 
 export function WorkspaceLayout() {
@@ -30,6 +32,7 @@ function Shell() {
   const [folderId, setFolderId] = useState<string | null>(null);
   const [editId, setEditId] = useState<string | null>(null);
   const [shareId, setShareId] = useState<string | null>(null);
+  const [activityId, setActivityId] = useState<string | null>(null);
   const newMenu = useMenu();
   const userMenu = useMenu();
   const fileInput = useRef<HTMLInputElement>(null);
@@ -119,9 +122,15 @@ function Shell() {
           onEditStarted={onEditStarted}
           onCreate={create}
           onShare={setShareId}
+          onActivity={setActivityId}
           onError={toast.error}
         />
         {shareId && <ShareDialog nodeId={shareId} onClose={() => setShareId(null)} />}
+        {activityId && (
+          <Modal title={`Changes to “${ws.byId.get(activityId)?.title ?? ''}”`} onClose={() => setActivityId(null)} width={560}>
+            <ActivityList nodeId={activityId} inFolder={ws.byId.get(activityId)?.type === 'folder'} />
+          </Modal>
+        )}
 
         <nav className="sidebar-nav">
           <NavLink to="/trash">

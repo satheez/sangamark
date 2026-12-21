@@ -22,6 +22,13 @@ Each team runs its own server. Everyone signs in to it from the browser, and lat
   - Viewers get a read-only page, and role changes apply to open documents at once.
 - **Groups:** admins create groups to share with a whole team in one step.
 - **My documents and Shared with me:** the sidebar splits what you own from what others shared with you.
+- **Version history:**
+  - Versions save automatically after a few quiet minutes, every 30 minutes during long editing, and when everyone leaves a document.
+  - You can name a version, for example "Sent to client".
+  - Open any version to read it, or see what changed since the one before.
+  - Restoring a version applies it as a normal edit that everyone sees at once. The text it replaces is saved first, so you can go back.
+  - Any version can be copied into a new document.
+- **Changelog:** each document, and each folder with everything in it, has a feed of who edited (grouped into sessions), renamed, moved, shared, restored or deleted what.
 - **Live workspace:** new, renamed, moved and deleted items show up for everyone without reloading. If a document is moved to Trash while you have it open, you are told.
 - **Markdown:** import `.md` files and download any document as `.md`.
 - **Trash:** a deleted folder goes to Trash with everything inside it. Items can be restored for 30 days and are then purged.
@@ -95,14 +102,15 @@ deploy/       Docker Compose, Caddy, backup and restore scripts
 - A daily job removes rows that were soft-deleted more than `TRASH_RETENTION_DAYS` ago. User accounts are kept, so names stay on everything they wrote.
 - Document text is stored as Yjs state, and the server renders a Markdown copy on every save.
 - Access is computed in the database (`sm_role`): the owner, plus grants on the item and on its folders up to the nearest restricted one. Admins do not see private documents.
-- Each save also writes a `doc_updates` row per person with their merged changes, for the version history in phase 4.
+- Each save also writes a `doc_updates` row per person with their merged changes. Rows already covered by a version are cleared out.
+- Versions are kept for `TRASH_RETENTION_DAYS`, then the last one per day is kept for a year. Named versions are kept forever.
 
 ## Roadmap
 
 1. ~~Sign-in, folders, editor, Docker setup~~
 2. ~~Live co-editing, presence and cursors~~
 3. ~~Permissions and sharing (Owner, Editor, Commenter, Viewer)~~
-4. Version history, changelog and restore
+4. ~~Version history, changelog and restore~~
 5. Notifications
 6. Mac and Windows apps with offline sync
 7. Hardening, backups and upgrades

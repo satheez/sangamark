@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
-import { CloudAlert, CloudCheck, CloudOff, Download, Eye, FileText, LoaderCircle, Lock, Trash2, UserPlus } from 'lucide-react';
+import { CloudAlert, CloudCheck, CloudOff, Download, Eye, FileText, History, LoaderCircle, Lock, Trash2, UserPlus } from 'lucide-react';
 import type { Editor } from '@tiptap/react';
 import { HocuspocusProvider, WebSocketStatus } from '@hocuspocus/provider';
 import * as Y from 'yjs';
@@ -12,6 +12,8 @@ import { breadcrumbs, useWorkspace } from '../lib/workspace';
 import { DocEditor } from '../components/DocEditor';
 import { PresenceBar } from '../components/PresenceBar';
 import { ShareDialog } from '../components/ShareDialog';
+import { HistoryPanel } from '../components/HistoryPanel';
+import { VersionView } from '../components/VersionView';
 import { useToast } from '../components/Toast';
 
 const collabUrl = () => `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/collab`;
@@ -90,6 +92,9 @@ function DocView({ id }: { id: string }) {
   const node = inTree ?? linked;
   const canEdit = atLeast(node?.role, 'editor');
   const [sharing, setSharing] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [versionId, setVersionId] = useState<string | null>(null);
+  const [historyKey, setHistoryKey] = useState(0);
 
   const clearImport = useCallback(
     () => navigate(location.pathname, { replace: true, state: null }),
@@ -169,6 +174,18 @@ function DocView({ id }: { id: string }) {
           >
             <Download size={18} />
           </button>
+          <button
+            className={`icon-btn${historyOpen ? ' active' : ''}`}
+            title="Version history and changes"
+            aria-label="Version history"
+            aria-pressed={historyOpen}
+            onClick={() => {
+              setHistoryOpen((o) => !o);
+              setVersionId(null);
+            }}
+          >
+            <History size={18} />
+          </button>
           {node && (
             <button className="btn primary share-btn" onClick={() => setSharing(true)}>
               {node.shared || breadcrumbs(ws.byId, id).some((f) => f.shared) ? <UserPlus size={16} /> : <Lock size={15} />} Share
@@ -194,7 +211,22 @@ function DocView({ id }: { id: string }) {
         </div>
       </header>
       {sharing && <ShareDialog nodeId={id} onClose={() => setSharing(false)} />}
-      {ready ? (
+      <div className="doc-body">
+      <div className="doc-main">
+      {versionId ? (
+        <VersionView
+          key={versionId}
+          docId={id}
+          versionId={versionId}
+          canEdit={canEdit}
+          onClose={() => setVersionId(null)}
+          onRestored={() => {
+            setVersionId(null);
+            setHistoryKey((k) => k + 1);
+          }}
+          onCopied={(n) => navigate(`/d/${n.id}`)}
+        />
+      ) : ready ? (
         <DocEditor
           ydoc={session.ydoc}
           editable={canEdit}
@@ -209,6 +241,21 @@ function DocView({ id }: { id: string }) {
           <div className="page loading" aria-busy="true" />
         </div>
       )}
+      </div>
+      {historyOpen && (
+        <HistoryPanel
+          docId={id}
+          canEdit={canEdit}
+          selectedId={versionId}
+          onSelect={setVersionId}
+          onClose={() => {
+            setHistoryOpen(false);
+            setVersionId(null);
+          }}
+          refreshKey={historyKey}
+        />
+      )}
+      </div>
     </div>
   );
 }

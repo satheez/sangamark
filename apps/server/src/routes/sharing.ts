@@ -12,6 +12,7 @@ import {
 import { RANK, rankOf, requireRank, subtreeIds } from '../access.js';
 import { currentUser } from '../auth.js';
 import { audit } from '../audit.js';
+import { recordActivity } from '../history.js';
 import { many, one, tx, type Queryable } from '../db.js';
 import { badRequest, forbidden, notFound } from '../errors.js';
 import { newId } from '../ids.js';
@@ -165,6 +166,17 @@ export async function sharingRoutes(app: FastifyInstance, { db, guards, bus, col
           [newId(), id, body.principalType, principalId, body.role, me.id],
         );
       }
+      const who =
+        body.principalType === 'everyone'
+          ? 'Everyone on this server'
+          : body.principalType === 'user'
+            ? ((await one<{ name: string }>(c, `SELECT name FROM users WHERE id = $1`, [principalId]))?.name ?? 'someone')
+            : ((await one<{ name: string }>(c, `SELECT name FROM groups WHERE id = $1`, [principalId]))?.name ?? 'a group');
+      await recordActivity(c, id, me.id, existing ? 'role_changed' : 'shared', {
+        with: who,
+        role: body.role,
+        ...(existing ? { from: existing.role } : {}),
+      });
       await audit(c, {
         action: existing ? 'sharing.role_changed' : 'sharing.granted',
         actorId: me.id,
@@ -193,6 +205,13 @@ export async function sharingRoutes(app: FastifyInstance, { db, guards, bus, col
       const self = grant.principal_type === 'user' && grant.principal_id === me.id;
       if (!self && !(await canManage(c, me.id, node))) throw forbidden('You cannot change who has access to this');
       await c.query(`UPDATE permissions SET deleted_at = now(), deleted_by = $2 WHERE id = $1`, [grantId, me.id]);
+      const who =
+        grant.principal_type === 'everyone'
+          ? 'Everyone on this server'
+          : grant.principal_type === 'user'
+            ? ((await one<{ name: string }>(c, `SELECT name FROM users WHERE id = $1`, [grant.principal_id]))?.name ?? 'someone')
+            : ((await one<{ name: string }>(c, `SELECT name FROM groups WHERE id = $1`, [grant.principal_id]))?.name ?? 'a group');
+      await recordActivity(c, id, me.id, 'unshared', { with: who });
       await audit(c, {
         action: 'sharing.revoked',
         actorId: me.id,
@@ -247,6 +266,8 @@ export async function sharingRoutes(app: FastifyInstance, { db, guards, bus, col
           me.id,
         ]);
       }
+      if (body.linkRole !== undefined) await recordActivity(c, id, me.id, 'link_changed', { role: body.linkRole });
+      if (body.isRestricted !== undefined) await recordActivity(c, id, me.id, 'restricted', { on: body.isRestricted });
       await audit(c, { action: 'sharing.settings_changed', actorId: me.id, targetType: node.type, targetId: id, ip: req.ip, details: body });
     });
     await accessChanged(id);
@@ -282,6 +303,8 @@ export async function sharingRoutes(app: FastifyInstance, { db, guards, bus, col
           [newId(), id, node.owner_id, me.id],
         );
       }
+      const newOwner = await one<{ name: string }>(c, `SELECT name FROM users WHERE id = $1`, [userId]);
+      await recordActivity(c, id, me.id, 'owner_changed', { to: newOwner?.name ?? 'someone' });
       await audit(c, {
         action: 'sharing.owner_changed',
         actorId: me.id,

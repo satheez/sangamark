@@ -27,7 +27,32 @@ export async function purgeExpired(db: Db, retentionDays: number): Promise<Recor
         AND d.last_seen_at < now() - make_interval(days => $1)`,
     days,
   );
+  // Versions: keep everything for the retention period, then the last one per day for a year.
+  // Named versions are kept forever.
+  const versions = await db.query(
+    `DELETE FROM versions v
+      WHERE v.deleted_at < now() - make_interval(days => $1)
+         OR (v.kind <> 'named' AND v.created_at < now() - make_interval(days => $1)
+             AND (v.created_at < now() - interval '365 days'
+                  OR EXISTS (SELECT 1 FROM versions w
+                              WHERE w.node_id = v.node_id AND w.deleted_at IS NULL
+                                AND date_trunc('day', w.created_at) = date_trunc('day', v.created_at)
+                                AND w.created_at > v.created_at)))`,
+    days,
+  );
+  // Change records already captured by a version are no longer needed.
+  await db.query(
+    `UPDATE doc_updates u SET deleted_at = now()
+      WHERE u.deleted_at IS NULL
+        AND u.created_at < (SELECT max(created_at) FROM versions v WHERE v.node_id = u.node_id AND v.deleted_at IS NULL)`,
+  );
+  const docUpdates = await db.query(
+    `DELETE FROM doc_updates WHERE deleted_at < now() - make_interval(days => $1)`,
+    days,
+  );
   return {
+    versions: versions.rowCount ?? 0,
+    docUpdates: docUpdates.rowCount ?? 0,
     nodes: nodes.rowCount ?? 0,
     docState: docState.rowCount ?? 0,
     sessions: sessions.rowCount ?? 0,

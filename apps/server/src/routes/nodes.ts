@@ -6,6 +6,7 @@ import { CreateNodeBody, MoveNodeBody, RenameNodeBody } from '@sangamark/shared'
 import { RANK, rankOf, requireRank, visibleRanks } from '../access.js';
 import { currentUser } from '../auth.js';
 import { audit } from '../audit.js';
+import { recordActivity } from '../history.js';
 import { many, one, tx, type Queryable } from '../db.js';
 import { badRequest, forbidden, notFound } from '../errors.js';
 import { newId } from '../ids.js';
@@ -119,6 +120,8 @@ export async function nodeRoutes(app: FastifyInstance, { db, guards, bus, collab
          VALUES ($1, $2, $3, $4, $5, $6, $6, $6)`,
         [id, body.parentId, body.type, body.title, position, me.id],
       );
+      await recordActivity(c, id, me.id, 'created', { title: body.title });
+      if (body.parentId) await recordActivity(c, body.parentId, me.id, 'item_added', { id, title: body.title, type: body.type });
     });
     treeChanged();
     return nodeFor(me.id, id);
@@ -128,9 +131,10 @@ export async function nodeRoutes(app: FastifyInstance, { db, guards, bus, collab
     const me = currentUser(req);
     const { id } = IdParams.parse(req.params);
     const body = RenameNodeBody.parse(req.body);
-    await getLiveNode(db, id);
+    const before = await getLiveNode(db, id);
     await requireRank(db, me.id, id, RANK.editor, { withLink: true, message: 'Only editors can rename this' });
     await db.query(`UPDATE nodes SET title = $2, updated_at = now(), updated_by = $3 WHERE id = $1`, [id, body.title, me.id]);
+    if (before.title !== body.title) await recordActivity(db, id, me.id, 'renamed', { from: before.title, to: body.title });
     treeChanged();
     return nodeFor(me.id, id, true);
   });
@@ -172,6 +176,14 @@ export async function nodeRoutes(app: FastifyInstance, { db, guards, bus, collab
         `UPDATE nodes SET parent_id = $2, position = $3, updated_at = now(), updated_by = $4 WHERE id = $1`,
         [id, body.parentId, position, me.id],
       );
+      if (node.parent_id !== body.parentId) {
+        const title = async (fid: string | null) =>
+          fid ? ((await one<{ title: string }>(c, `SELECT title FROM nodes WHERE id = $1`, [fid]))?.title ?? null) : null;
+        await recordActivity(c, id, me.id, 'moved', {
+          from: node.parent_id ? { id: node.parent_id, title: await title(node.parent_id) } : null,
+          to: body.parentId ? { id: body.parentId, title: await title(body.parentId) } : null,
+        });
+      }
     });
     // Access may differ in the new folder.
     await collab.refreshDocuments([id, ...(await childDocIds(id))]);
@@ -197,6 +209,8 @@ export async function nodeRoutes(app: FastifyInstance, { db, guards, bus, collab
          RETURNING id`,
         [id, me.id],
       );
+      await recordActivity(c, id, me.id, 'trashed', { items: res.rowCount });
+      if (node.parent_id) await recordActivity(c, node.parent_id, me.id, 'item_trashed', { id, title: node.title, type: node.type });
       await audit(c, {
         action: 'node.trashed',
         actorId: me.id,
@@ -264,6 +278,7 @@ export async function nodeRoutes(app: FastifyInstance, { db, guards, bus, collab
         [id, me.id],
       );
       await c.query(`UPDATE nodes SET parent_id = $2, position = $3 WHERE id = $1`, [id, parentId, position]);
+      await recordActivity(c, id, me.id, 'restored', {});
       await audit(c, { action: 'node.restored', actorId: me.id, targetType: node.type, targetId: id, ip: req.ip, details: { title: node.title } });
     });
     treeChanged();

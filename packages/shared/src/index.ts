@@ -203,6 +203,38 @@ export interface Group {
   updatedBy: UserRef | null;
 }
 
+export type VersionKind = 'auto' | 'named' | 'restore' | 'before-restore' | 'offline-merge';
+
+export interface VersionSummary {
+  id: string;
+  kind: VersionKind;
+  name: string | null;
+  createdAt: string;
+  createdBy: UserRef | null;
+  /** People whose edits are in this version. */
+  contributors: UserRef[];
+}
+
+export interface VersionDetail extends VersionSummary {
+  /** ProseMirror JSON of the document body. */
+  content: unknown;
+  markdown: string;
+  /** Markdown of the version before this one, for showing what changed. */
+  previousMarkdown: string;
+}
+
+export interface ActivityEntry {
+  id: string;
+  node: { id: string; title: string };
+  /** created, edited, renamed, moved, trashed, restored, shared, unshared, role_changed, link_changed, restricted, owner_changed, version_named, version_restored */
+  action: string;
+  details: Record<string, unknown>;
+  actor: UserRef | null;
+  /** For edits: the start and end of the editing session. */
+  startedAt: string;
+  endedAt: string;
+}
+
 export interface PresenceUser {
   id: string;
   name: string;

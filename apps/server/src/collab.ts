@@ -12,6 +12,7 @@ import type { Config } from './config.js';
 import { one, tx, type Db } from './db.js';
 import type { EventBus, Presence } from './events.js';
 import { newId } from './ids.js';
+import { createVersion, lastVersionAt, recordEdit } from './history.js';
 
 export const COLLAB_PATH = '/collab';
 
@@ -33,6 +34,48 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export function createCollab(config: Config, db: Db, bus: EventBus, presence: Presence) {
   /** Changes received since the last save, per document, kept for the change history. */
   const pending = new Map<string, PendingUpdate[]>();
+
+  /** Per document: who changed it since the last version, and the timer that saves one after a quiet spell. */
+  const versioning = new Map<string, { contributors: Set<string>; quiet?: ReturnType<typeof setTimeout> }>();
+
+  /** Saves an automatic version if anything changed since the last one. */
+  async function snapshotIfChanged(docName: string) {
+    const v = versioning.get(docName);
+    if (!v || v.contributors.size === 0) return;
+    clearTimeout(v.quiet);
+    const contributors = [...v.contributors];
+    versioning.delete(docName);
+    const state = await readStateFor(docName);
+    if (!state) return;
+    const node = await one(db, `SELECT 1 FROM nodes WHERE id = $1`, [docName]);
+    if (!node) return;
+    await createVersion(db, { nodeId: docName, state, kind: 'auto', actorId: contributors.at(-1) ?? null, contributors });
+  }
+
+  async function readStateFor(docName: string): Promise<Uint8Array | null> {
+    const open = hocuspocus.documents.get(docName);
+    if (open) return Y.encodeStateAsUpdate(open);
+    const row = await one<{ ydoc: Buffer }>(db, `SELECT ydoc FROM doc_state WHERE node_id = $1 AND deleted_at IS NULL`, [docName]);
+    return row ? new Uint8Array(row.ydoc) : null;
+  }
+
+  /** Documents being changed by an action that saves its own version (a restore). */
+  const ownVersion = new Set<string>();
+
+  async function noteChanges(docName: string, userIds: string[]) {
+    if (ownVersion.has(docName)) return;
+    let v = versioning.get(docName);
+    if (!v) versioning.set(docName, (v = { contributors: new Set() }));
+    for (const u of userIds) v.contributors.add(u);
+    clearTimeout(v.quiet);
+    v.quiet = setTimeout(() => void snapshotIfChanged(docName).catch((e) => console.error('version failed', e)), config.versionQuietMs);
+    v.quiet.unref?.();
+    const last = await lastVersionAt(db, docName);
+    if (!last || Date.now() - last.getTime() > config.versionMaxMs) {
+      // Long editing session, or the document's first content: keep a version now.
+      await snapshotIfChanged(docName);
+    }
+  }
 
   const hocuspocus = new Hocuspocus<CollabContext>({
     name: 'sangamark',
@@ -137,6 +180,9 @@ export function createCollab(config: Config, db: Db, bus: EventBus, presence: Pr
           [documentName, lastEditor],
         );
       });
+      const editors = [...new Set(changes.map((ch) => ch.userId))];
+      for (const userId of editors) await recordEdit(db, documentName, userId);
+      if (editors.length) await noteChanges(documentName, editors);
       if (saved && lastEditor) {
         bus.publish({
           type: 'node',
@@ -159,6 +205,11 @@ export function createCollab(config: Config, db: Db, bus: EventBus, presence: Pr
 
     async onDisconnect({ documentName, socketId }) {
       presence.leave(documentName, socketId);
+    },
+
+    // Everyone left: keep a version of what they did.
+    async afterUnloadDocument({ documentName }) {
+      await snapshotIfChanged(documentName).catch((e) => console.error('version failed', e));
     },
 
     // People are who they signed in as: the server fills in each cursor's name and colour.
@@ -257,14 +308,26 @@ export function createCollab(config: Config, db: Db, bus: EventBus, presence: Pr
       });
     },
 
-    /** Applies a Yjs update as if typed by this user; open editors receive it immediately. */
-    async applyUpdate(docId: string, update: Uint8Array, user: CollabContext['user']) {
+    /** Changes a document as this user; open editors receive the change immediately. */
+    async transact(
+      docId: string,
+      user: CollabContext['user'],
+      fn: (doc: Y.Doc) => void,
+      opts: { savesOwnVersion?: boolean } = {},
+    ) {
+      if (opts.savesOwnVersion) ownVersion.add(docId);
       const direct = await hocuspocus.openDirectConnection(docId, { user });
       try {
-        await direct.transact((doc) => Y.applyUpdate(doc, update));
+        await direct.transact(fn);
       } finally {
         await direct.disconnect();
+        ownVersion.delete(docId);
       }
+    },
+
+    /** Applies a Yjs update as if typed by this user. */
+    async applyUpdate(docId: string, update: Uint8Array, user: CollabContext['user']) {
+      await this.transact(docId, user, (doc) => Y.applyUpdate(doc, update));
     },
 
     /** The current document: from memory when someone has it open, else from the database. */
@@ -279,9 +342,15 @@ export function createCollab(config: Config, db: Db, bus: EventBus, presence: Pr
       return row ? new Uint8Array(row.ydoc) : null;
     },
 
+    /** Saves pending automatic versions now (on shutdown, and in tests). */
+    async flushVersions() {
+      for (const docName of [...versioning.keys()]) await snapshotIfChanged(docName);
+    },
+
     async close() {
       clearInterval(heartbeat);
       await hocuspocus.destroy(); // saves open documents and closes their connections
+      for (const docName of [...versioning.keys()]) await snapshotIfChanged(docName).catch(() => {});
       for (const ws of wss.clients) ws.terminate();
       wss.close();
     },

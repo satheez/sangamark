@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { Tree, type NodeApi, type NodeRendererProps, type TreeApi } from 'react-arborist';
-import { ChevronRight, FilePlus, FileText, Folder, FolderOpen, FolderPlus, MoreHorizontal, Pencil, Trash2, UserPlus, Users } from 'lucide-react';
+import { ChevronRight, FilePlus, FileText, Folder, FolderOpen, FolderPlus, History, MoreHorizontal, Pencil, Trash2, UserPlus, Users } from 'lucide-react';
 import { atLeast, type TreeItem, type TreeNode } from '@sangamark/shared';
 import { errorMessage } from '../lib/api';
 import { useAuth } from '../lib/auth';
@@ -63,10 +63,11 @@ interface Props {
   onEditStarted: () => void;
   onCreate: (parentId: string | null, type: 'doc' | 'folder') => void;
   onShare: (id: string) => void;
+  onActivity: (id: string) => void;
   onError: (message: string) => void;
 }
 
-export function FileTree({ activeId, onOpenDoc, onFolderFocus, editId, onEditStarted, onCreate, onShare, onError }: Props) {
+export function FileTree({ activeId, onOpenDoc, onFolderFocus, editId, onEditStarted, onCreate, onShare, onActivity, onError }: Props) {
   const ws = useWorkspace();
   const { user } = useAuth();
   const treeRef = useRef<TreeApi<Item> | null>(null);
@@ -222,7 +223,13 @@ export function FileTree({ activeId, onOpenDoc, onFolderFocus, editId, onEditSta
           props.node.data.section ? (
             <SectionRow {...props} />
           ) : (
-            <TreeNodeRow {...props} onCreate={onCreate} onShare={onShare} onDelete={(n) => void handleDelete({ nodes: [n] })} />
+            <TreeNodeRow
+              {...props}
+              onCreate={onCreate}
+              onShare={onShare}
+              onActivity={onActivity}
+              onDelete={(n) => void handleDelete({ nodes: [n] })}
+            />
           )
         }
       </Tree>
@@ -248,10 +255,12 @@ function TreeNodeRow({
   dragHandle,
   onCreate,
   onShare,
+  onActivity,
   onDelete,
 }: NodeRendererProps<Item> & {
   onCreate: Props['onCreate'];
   onShare: Props['onShare'];
+  onActivity: Props['onActivity'];
   onDelete: (node: NodeApi<Item>) => void;
 }) {
   const menu = useMenu();
@@ -340,6 +349,7 @@ function TreeNodeRow({
             ]
           : []),
         { label: 'Share…', icon: <UserPlus size={15} />, onSelect: () => onShare(node.id) },
+        { label: 'Changes', icon: <History size={15} />, onSelect: () => onActivity(node.id) },
         ...(canEdit
           ? [
               { label: 'Rename', icon: <Pencil size={15} />, onSelect: () => void node.edit() },

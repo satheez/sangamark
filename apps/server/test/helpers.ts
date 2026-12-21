@@ -33,6 +33,7 @@ export async function setupTestApp(opts: { listen?: boolean } = {}): Promise<{
     DATABASE_URL: dbUrl.toString(),
     SESSION_SECRET: 'test-secret-test-secret-test-secret-123',
     PUBLIC_URL: 'http://localhost:3000',
+    VERSION_QUIET_MS: '200',
   });
   const db = createDb(config.databaseUrl);
   await migrate(db);
