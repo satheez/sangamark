@@ -1,12 +1,19 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { AuthResult, User } from '@sangamark/shared';
-import { api, refreshSession, setAccessToken, setSignedOutHandler } from './api';
+import { api, forgetRefreshToken, keepRefreshToken, lastRefreshOffline, refreshSession, setAccessToken, setSignedOutHandler } from './api';
+import { isDesktop, serverUrl } from './platform';
+import { wipeOfflineCopy } from './offline';
 
-type Status = 'loading' | 'needs-setup' | 'signed-out' | 'signed-in';
+type Status = 'loading' | 'needs-server' | 'needs-setup' | 'signed-out' | 'signed-in';
 
 interface AuthState {
   status: Status;
   user: User | null;
+  /** Desktop only: signed in from the saved account while the server cannot be reached. */
+  offline: boolean;
+  setOffline: (offline: boolean) => void;
+  /** Desktop only: pick (or change) the server address. */
+  chooseServer: () => void;
   signIn: (result: AuthResult) => void;
   signOut: () => Promise<void>;
   setUser: (user: User) => void;
@@ -17,11 +24,17 @@ const AuthContext = createContext<AuthState | null>(null);
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<Status>('loading');
   const [user, setUserState] = useState<User | null>(null);
+  const [offline, setOffline] = useState(false);
 
   const signIn = useCallback((result: AuthResult) => {
     setAccessToken(result.accessToken);
     setUserState(result.user);
     setStatus('signed-in');
+    setOffline(false);
+    if (isDesktop) {
+      localStorage.setItem('sangamark.user', JSON.stringify(result.user));
+      void keepRefreshToken(result);
+    }
   }, []);
 
   const clear = useCallback(() => {
@@ -36,14 +49,28 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } catch {
       /* signed out locally either way */
     }
+    if (isDesktop) {
+      // Signing out removes the offline copy from this computer.
+      await forgetRefreshToken();
+      await wipeOfflineCopy();
+      localStorage.removeItem('sangamark.user');
+    }
     clear();
   }, [clear]);
 
   useEffect(() => {
     setSignedOutHandler(clear);
     (async () => {
+      if (isDesktop && !serverUrl()) return setStatus('needs-server');
       const restored = await refreshSession();
       if (restored) return signIn(restored);
+      // Desktop, server out of reach: carry on with the saved account and the offline copy.
+      const saved = isDesktop ? localStorage.getItem('sangamark.user') : null;
+      if (lastRefreshOffline && saved) {
+        setUserState(JSON.parse(saved) as User);
+        setOffline(true);
+        return setStatus('signed-in');
+      }
       try {
         const { needsSetup } = await api<{ needsSetup: boolean }>('/api/setup');
         setStatus(needsSetup ? 'needs-setup' : 'signed-out');
@@ -63,9 +90,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => clearInterval(timer);
   }, [status]);
 
+  const chooseServer = useCallback(() => setStatus('needs-server'), []);
   const value = useMemo(
-    () => ({ status, user, signIn, signOut, setUser: setUserState }),
-    [status, user, signIn, signOut],
+    () => ({ status, user, offline, setOffline, chooseServer, signIn, signOut, setUser: setUserState }),
+    [status, user, offline, chooseServer, signIn, signOut],
   );
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

@@ -15,7 +15,8 @@ interface Props {
   ydoc: Y.Doc;
   /** False for Viewers and Commenters: the text is read-only and the toolbar is hidden. */
   editable: boolean;
-  provider: HocuspocusProvider;
+  /** Absent when a desktop app opens its offline copy. */
+  provider: HocuspocusProvider | null;
   user: { name: string; color: string };
   /** Markdown to load into a brand-new, empty document (from an import). */
   initialMarkdown?: string | null;
@@ -44,7 +45,7 @@ export function DocEditor({ ydoc, editable, provider, user, initialMarkdown, onI
       extensions: [
         ...contentExtensions(),
         Collaboration.configure({ document: ydoc, field: DOC_FIELD }),
-        CollaborationCaret.configure({ provider, user }),
+        ...(provider ? [CollaborationCaret.configure({ provider, user })] : []),
         Placeholder.configure({ placeholder: 'Start writing…' }),
         Markdown,
         LinkShortcut,
@@ -78,7 +79,7 @@ export function DocEditor({ ydoc, editable, provider, user, initialMarkdown, onI
 
   // Tell the others when this person last typed, so they show as editing or just viewing.
   useEffect(() => {
-    if (!editor) return;
+    if (!editor || !provider) return;
     let last = 0;
     const mark = () => {
       const now = Date.now();

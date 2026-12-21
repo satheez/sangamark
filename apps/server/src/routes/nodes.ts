@@ -8,7 +8,7 @@ import { currentUser } from '../auth.js';
 import { audit } from '../audit.js';
 import { recordActivity } from '../history.js';
 import { many, one, tx, type Queryable } from '../db.js';
-import { badRequest, forbidden, notFound } from '../errors.js';
+import { badRequest, conflict, forbidden, notFound } from '../errors.js';
 import { newId } from '../ids.js';
 import { NODE_SELECT, toNode, toTrashItem, type NodeRow } from '../rows.js';
 import type { RouteDeps } from './types.js';
@@ -110,7 +110,13 @@ export async function nodeRoutes(app: FastifyInstance, { db, guards, bus, collab
   app.post('/api/nodes', signedIn, async (req) => {
     const me = currentUser(req);
     const body = CreateNodeBody.parse(req.body);
-    const id = newId();
+    const id = body.id ?? newId();
+    if (body.id) {
+      const existing = await one<{ owner_id: string; deleted_at: Date | null }>(db, `SELECT owner_id, deleted_at FROM nodes WHERE id = $1`, [id]);
+      if (existing && existing.owner_id !== me.id) throw conflict('That id is already in use', 'id_taken');
+      if (existing && !existing.deleted_at) return nodeFor(me.id, id); // a repeated offline create
+      if (existing) throw conflict('That item was deleted', 'deleted');
+    }
     await tx(db, async (c) => {
       await lockTree(c);
       await assertWritableFolder(c, me.id, body.parentId);

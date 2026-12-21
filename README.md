@@ -34,6 +34,15 @@ Each team runs its own server. Everyone signs in to it from the browser, and lat
   - A bell shows unread items for mentions, things shared with you, replies, comments and edits to documents you own or follow, and restored versions.
   - Each kind can go in the app, as a desktop notification, or by email. Mentions, shares and replies are emailed straight away; everything else goes in an hourly digest.
   - Email needs `SMTP_URL` and is otherwise off.
+- **Mac and Windows apps:**
+  - On first launch the app asks for your team's server address. Sign-ins are kept in the macOS Keychain or Windows Credential Manager.
+  - Every document you open is kept on the computer in an encrypted SQLite database (AES-GCM, with the key in the keychain), so you can read, edit and create documents and folders offline.
+  - When the server is reachable again, folder changes are replayed in order and document edits merge automatically:
+    - The later of two renames wins.
+    - The first of two moves wins, and the other person is told.
+    - A document deleted while you edited it comes back in a **Recovered** folder.
+    - If your access was removed, your changes stay on your computer under **Not synced**, ready to save as `.md`.
+  - Signing out removes the offline copy.
 - **Live workspace:** new, renamed, moved and deleted items show up for everyone without reloading. If a document is moved to Trash while you have it open, you are told.
 - **Markdown:** import `.md` files and download any document as `.md`.
 - **Trash:** a deleted folder goes to Trash with everything inside it. Items can be restored for 30 days and are then purged.
@@ -87,14 +96,21 @@ pnpm dev                # API on :3000, web app on http://localhost:5173
 | `pnpm test` | Server tests against a throwaway database (`TEST_DATABASE_URL`, defaults to the local `postgres` user) |
 | `pnpm typecheck` | Type-checks every package |
 | `pnpm build` | Builds the web app and the server |
+| `pnpm --filter @sangamark/desktop dev` | Runs the desktop app (needs Rust and the [Tauri prerequisites](https://tauri.app/start/prerequisites/)) |
+
+### Releases
+
+Push a tag such as `v1.0.0`. GitHub Actions builds the Mac app (Apple silicon and Intel) and the Windows app (x64 and Arm) and creates a draft release to check and publish.
 
 ### Layout
 
 ```
 apps/
   server/     Fastify API, live sync server (/collab), event stream, PostgreSQL
-  web/        React web app with the Tiptap editor
+  web/        React web app with the Tiptap editor (also the desktop apps' interface)
+  desktop/    Tauri shell for Mac and Windows: keychain and SQLite
 packages/
+  sync/       Offline queue and sync engine used by the desktop apps
   editor/     The document model and Markdown rendering, shared by web and server
   shared/     Types and request schemas used by both
 deploy/       Docker Compose, Caddy, backup and restore scripts
@@ -117,5 +133,5 @@ deploy/       Docker Compose, Caddy, backup and restore scripts
 3. ~~Permissions and sharing (Owner, Editor, Commenter, Viewer)~~
 4. ~~Version history, changelog and restore~~
 5. ~~Comments and notifications~~
-6. Mac and Windows apps with offline sync
+6. ~~Mac and Windows apps with offline sync~~
 7. Hardening, backups and upgrades

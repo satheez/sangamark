@@ -4,6 +4,7 @@ import type { DirectoryEntry, Grant, GrantRole, Sharing } from '@sangamark/share
 import { api, errorMessage } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { Avatar } from './Avatar';
+import { webLink } from '../lib/platform';
 import { Modal } from './Modal';
 import { useToast } from './Toast';
 
@@ -110,7 +111,7 @@ export function ShareDialog({ nodeId, onClose }: { nodeId: string; onClose: () =
   };
 
   const copyLink = async () => {
-    const url = `${location.origin}/d/${nodeId}`;
+    const url = webLink(`/d/${nodeId}`);
     try {
       await navigator.clipboard.writeText(url);
       toast.info('Link copied');

@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@fastify/cookie": "^11.1.6",
+    "@fastify/cors": "^11.4.3",
     "@fastify/rate-limit": "^11.3.0",
     "@fastify/static": "^11.0.0",
     "@fastify/websocket": "^11.3.8",
@@ -32,6 +33,7 @@
   },
   "devDependencies": {
     "@hocuspocus/provider": "^4.11.0",
+    "@sangamark/sync": "workspace:*",
     "@tiptap/core": "^3.35.3",
     "@tiptap/markdown": "^3.35.3",
     "@tiptap/pm": "^3.35.3",

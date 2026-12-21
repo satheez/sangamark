@@ -1,6 +1,10 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { buildTree, type NodeType, type NotificationItem, type NotificationList, type PresenceUser, type TreeItem, type TreeNode, type WorkspaceEvent } from '@sangamark/shared';
-import { api, errorMessage, getAccessToken } from './api';
+import { api, ApiFailure, errorMessage, getAccessToken, refreshSession } from './api';
+import { useAuth } from './auth';
+import { isDesktop, serverUrl } from './platform';
+import { offlineStore, syncEngine } from './offline';
+import type { SyncReport } from '@sangamark/sync';
 
 interface Workspace {
   nodes: TreeNode[];
@@ -15,6 +19,9 @@ interface Workspace {
   notifications: NotificationItem[];
   unread: number;
   markRead: (ids?: string[]) => Promise<void>;
+  /** Desktop: what the last sync after being offline could not do. */
+  lastSync: SyncReport | null;
+  clearLastSync: () => void;
   reload: () => Promise<void>;
   create: (parentId: string | null, type: NodeType, title: string) => Promise<TreeNode>;
   rename: (id: string, title: string) => Promise<void>;
@@ -31,16 +38,52 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  const { offline, setOffline, user } = useAuth();
+  const [lastSync, setLastSync] = useState<SyncReport | null>(null);
+
   const reload = useCallback(async () => {
     try {
-      setNodes(await api<TreeNode[]>('/api/nodes'));
+      if (isDesktop && offline) {
+        setNodes(await offlineStore().loadTree());
+        setError(null);
+        return;
+      }
+      const list = await api<TreeNode[]>('/api/nodes');
+      setNodes(list);
       setError(null);
+      if (isDesktop) void offlineStore().saveTree(list);
     } catch (err) {
-      setError(errorMessage(err));
+      if (isDesktop && err instanceof ApiFailure && err.status === 0) {
+        setOffline(true);
+        setNodes(await offlineStore().loadTree());
+      } else setError(errorMessage(err));
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [offline, setOffline]);
+
+  // Desktop, offline: check for the server every 10 seconds; on return, send what was done offline.
+  useEffect(() => {
+    if (!isDesktop || !offline) return;
+    let stopped = false;
+    const timer = setInterval(async () => {
+      try {
+        const res = await fetch(`${serverUrl()}/health`);
+        if (!res.ok || stopped) return;
+        if (!(await refreshSession())) return;
+        const report = await syncEngine().syncAll();
+        await offlineStore().prune();
+        if (report.opsFailed.length || report.docsRefused.length || report.relocated.length || report.docsRecovered.length) setLastSync(report);
+        setOffline(false);
+      } catch {
+        /* still offline */
+      }
+    }, 10_000);
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+    };
+  }, [offline, setOffline]);
 
   const [presence, setPresence] = useState<Record<string, PresenceUser[]>>({});
   const [commentsTick, setCommentsTick] = useState<Record<string, number>>({});
@@ -65,8 +108,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    void loadNotifications();
-  }, [loadNotifications]);
+    if (!(isDesktop && offline)) void loadNotifications();
+  }, [loadNotifications, offline]);
 
   useEffect(() => {
     void reload();
@@ -106,6 +149,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         });
     };
 
+    if (isDesktop && offline) return;
     (async () => {
       let delay = 1000;
       let first = true;
@@ -113,7 +157,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         controller = new AbortController();
         try {
           const token = await getAccessToken();
-          const res = await fetch('/api/events', {
+          const res = await fetch(`${serverUrl()}/api/events`, {
             headers: { authorization: `Bearer ${token}` },
             signal: controller.signal,
           });
@@ -149,41 +193,60 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       clearTimeout(reloadTimer);
       controller?.abort();
     };
-  }, [reload]);
+  }, [reload, offline]);
 
   const create = useCallback(
     async (parentId: string | null, type: NodeType, title: string) => {
+      if (isDesktop && offline && user) {
+        const node = await syncEngine().createOffline(parentId, type, title, { id: user.id, name: user.name });
+        setNodes((prev) => [...prev, node]);
+        return node;
+      }
       const node = await api<TreeNode>('/api/nodes', { method: 'POST', body: { parentId, type, title } });
       setNodes((prev) => [...prev, node]);
       return node;
     },
-    [],
+    [offline, user],
   );
 
   const rename = useCallback(async (id: string, title: string) => {
+    if (isDesktop && offline) {
+      await syncEngine().renameOffline(id, title);
+      setNodes((prev) => prev.map((n) => (n.id === id ? { ...n, title } : n)));
+      return;
+    }
     const node = await api<TreeNode>(`/api/nodes/${id}`, { method: 'PATCH', body: { title } });
     setNodes((prev) => prev.map((n) => (n.id === id ? node : n)));
-  }, []);
+  }, [offline]);
 
   const move = useCallback(
     async (id: string, parentId: string | null, index: number) => {
       // Show the drop right away; the server's answer settles the exact position.
       setNodes((prev) => prev.map((n) => (n.id === id ? { ...n, parentId } : n)));
+      if (isDesktop && offline) {
+        await syncEngine().moveOffline(id, parentId, index);
+        return;
+      }
       try {
         await api<TreeNode>(`/api/nodes/${id}/move`, { method: 'POST', body: { parentId, index } });
       } finally {
         await reload();
       }
     },
-    [reload],
+    [reload, offline],
   );
 
   const trash = useCallback(
     async (id: string) => {
+      if (isDesktop && offline) {
+        await syncEngine().trashOffline(id);
+        await reload();
+        return;
+      }
       await api(`/api/nodes/${id}`, { method: 'DELETE' });
       await reload();
     },
-    [reload],
+    [reload, offline],
   );
 
   const patchLocal = useCallback((id: string, changes: Partial<TreeNode>) => {
@@ -194,9 +257,10 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     const byId = new Map(nodes.map((n) => [n.id, n]));
     return {
       nodes, tree: buildTree(nodes), byId, loading, error, presence, commentsTick, notifications, unread, markRead,
+      lastSync, clearLastSync: () => setLastSync(null),
       reload, create, rename, move, trash, patchLocal,
     };
-  }, [nodes, loading, error, presence, commentsTick, notifications, unread, markRead, reload, create, rename, move, trash, patchLocal]);
+  }, [nodes, loading, error, presence, commentsTick, notifications, unread, markRead, lastSync, reload, create, rename, move, trash, patchLocal]);
 
   return <WorkspaceContext.Provider value={value}>{children}</WorkspaceContext.Provider>;
 }

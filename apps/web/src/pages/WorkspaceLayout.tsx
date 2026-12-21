@@ -1,6 +1,7 @@
 import { useCallback, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, useMatch, useNavigate } from 'react-router-dom';
-import { FilePlus, FileUp, FolderPlus, LogOut, Plus, Trash2, UserCog, Users } from 'lucide-react';
+import { CloudOff, FilePlus, FileUp, FolderPlus, LogOut, Plus, Trash2, UserCog, Users } from 'lucide-react';
+import { isDesktop } from '../lib/platform';
 import { errorMessage } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { useWorkspace } from '../lib/workspace';
@@ -24,7 +25,7 @@ export function WorkspaceLayout() {
 }
 
 function Shell() {
-  const { user, signOut } = useAuth();
+  const { user, signOut, offline } = useAuth();
   const ws = useWorkspace();
   const toast = useToast();
   const navigate = useNavigate();
@@ -134,7 +135,12 @@ function Shell() {
         )}
 
         <nav className="sidebar-nav">
-          <NotificationsMenu />
+          {!offline && <NotificationsMenu />}
+          {isDesktop && (
+            <NavLink to="/unsynced">
+              <CloudOff size={16} /> Not synced
+            </NavLink>
+          )}
           <NavLink to="/trash">
             <Trash2 size={16} /> Trash
           </NavLink>
@@ -163,6 +169,26 @@ function Shell() {
         ])}
       </aside>
       <main className="main">
+        {offline && (
+          <div className="banner">
+            <CloudOff size={15} /> You are offline. Changes are saved on this computer and sent when the server is reachable again.
+          </div>
+        )}
+        {ws.lastSync && (
+          <div className="banner">
+            Back online.{' '}
+            {[
+              ws.lastSync.opsFailed.length && `${ws.lastSync.opsFailed.length} folder change(s) could not be applied: ${ws.lastSync.opsFailed.map((f) => f.message).join('; ')}.`,
+              ws.lastSync.relocated.length && `${ws.lastSync.relocated.length} new item(s) went to the top of My documents, because you can no longer add to their folder.`,
+              ws.lastSync.docsRecovered.length && `${ws.lastSync.docsRecovered.length} document(s) were deleted while you edited them and are now in the Recovered folder.`,
+              ws.lastSync.docsRefused.length && `${ws.lastSync.docsRefused.length} document(s) could not be synced.`,
+            ]
+              .filter(Boolean)
+              .join(' ')}{' '}
+            {ws.lastSync.docsRefused.length > 0 && <NavLink to="/unsynced">See them</NavLink>}{' '}
+            <button className="link-btn" onClick={ws.clearLastSync}>Dismiss</button>
+          </div>
+        )}
         {ws.error && <div className="banner">{ws.error}</div>}
         <Outlet />
       </main>

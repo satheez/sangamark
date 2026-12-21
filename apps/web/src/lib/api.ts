@@ -1,4 +1,5 @@
 import type { ApiError, AuthResult } from '@sangamark/shared';
+import { isDesktop, secrets, serverUrl } from './platform';
 
 export class ApiFailure extends Error {
   constructor(
@@ -39,16 +40,42 @@ export const setSignedOutHandler = (fn: () => void) => {
   onSignedOut = fn;
 };
 
-/** Trades the refresh cookie for a new access token. Concurrent callers share one request. */
+/** True when the last refresh failed because the server could not be reached (desktop offline mode). */
+export let lastRefreshOffline = false;
+
+const REFRESH_SECRET = 'refresh-token';
+
+/** Desktop apps keep the refresh token in the keychain; the web uses an httpOnly cookie. */
+export async function keepRefreshToken(result: AuthResult) {
+  if (isDesktop && result.refreshToken) await secrets.set(REFRESH_SECRET, result.refreshToken);
+}
+export async function forgetRefreshToken() {
+  if (isDesktop) await secrets.delete(REFRESH_SECRET).catch(() => {});
+}
+
+/** Trades the refresh token for a new access token. Concurrent callers share one request. */
 export function refreshSession(): Promise<AuthResult | null> {
   refreshing ??= (async () => {
     try {
-      const res = await fetch('/api/auth/refresh', { method: 'POST', credentials: 'same-origin' });
+      let init: RequestInit = { method: 'POST', credentials: 'same-origin' };
+      if (isDesktop) {
+        const token = await secrets.get(REFRESH_SECRET).catch(() => null);
+        if (!token || !serverUrl()) return null;
+        init = {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'x-sangamark-client': 'desktop' },
+          body: JSON.stringify({ refreshToken: token }),
+        };
+      }
+      const res = await fetch(`${serverUrl()}/api/auth/refresh`, init);
+      lastRefreshOffline = false;
       if (res.status !== 200) return null;
       const body = (await res.json()) as AuthResult;
       setAccessToken(body.accessToken);
+      await keepRefreshToken(body);
       return body;
     } catch {
+      lastRefreshOffline = true;
       return null;
     } finally {
       queueMicrotask(() => {
@@ -70,11 +97,12 @@ interface Options {
 export async function api<T>(path: string, opts: Options = {}, retried = false): Promise<T> {
   const headers: Record<string, string> = {};
   if (accessToken) headers.authorization = `Bearer ${accessToken}`;
+  if (isDesktop) headers['x-sangamark-client'] = 'desktop';
   if (opts.body !== undefined) headers['content-type'] = 'application/json';
 
   let res: Response;
   try {
-    res = await fetch(path, {
+    res = await fetch(`${serverUrl()}${path}`, {
       method: opts.method ?? 'GET',
       headers,
       body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,

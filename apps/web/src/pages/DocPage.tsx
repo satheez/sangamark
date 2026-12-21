@@ -6,6 +6,8 @@ import { HocuspocusProvider, WebSocketStatus } from '@hocuspocus/provider';
 import * as Y from 'yjs';
 import { atLeast, userColor, type TreeNode } from '@sangamark/shared';
 import { api, ApiFailure, errorMessage, getAccessToken } from '../lib/api';
+import { collabUrl, isDesktop } from '../lib/platform';
+import { offlineStore, syncEngine } from '../lib/offline';
 import { useAuth } from '../lib/auth';
 import { timeAgo } from '../lib/time';
 import { breadcrumbs, useWorkspace } from '../lib/workspace';
@@ -17,11 +19,10 @@ import { VersionView } from '../components/VersionView';
 import { CommentsPanel } from '../components/CommentsPanel';
 import { useToast } from '../components/Toast';
 
-const collabUrl = () => `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/collab`;
 
 interface Session {
   ydoc: Y.Doc;
-  provider: HocuspocusProvider;
+  provider: HocuspocusProvider | null;
 }
 
 interface SyncStatus {
@@ -41,7 +42,7 @@ function DocView({ id }: { id: string }) {
   const location = useLocation();
   const navigate = useNavigate();
   const ws = useWorkspace();
-  const { user } = useAuth();
+  const { user, offline } = useAuth();
   const toast = useToast();
   const [session, setSession] = useState<Session | null>(null);
   const [status, setStatus] = useState<SyncStatus>({
@@ -54,8 +55,46 @@ function DocView({ id }: { id: string }) {
   const navState = location.state as { importMarkdown?: string; focusTitle?: boolean } | null;
   const [importMarkdown] = useState(() => navState?.importMarkdown ?? null);
 
+  // Desktop, offline: edit the copy kept on this computer; changes are sent when the server is back.
+  const startedOffline = useRef(isDesktop && offline);
+  useEffect(() => {
+    if (!startedOffline.current) return;
+    let cancelled = false;
+    const ydoc = new Y.Doc();
+    let pending: Uint8Array[] = [];
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const flush = () => {
+      if (!pending.length) return;
+      const update = Y.mergeUpdates(pending);
+      pending = [];
+      void syncEngine().editOffline(id, update);
+    };
+    (async () => {
+      const local = await offlineStore().getDoc(id);
+      if (cancelled) return;
+      if (!local) return setStatus((s) => ({ ...s, failed: 'not_offline' }));
+      Y.applyUpdate(ydoc, local.state, 'load');
+      void offlineStore().touch(id);
+      ydoc.on('update', (u: Uint8Array, origin: unknown) => {
+        if (origin === 'load') return;
+        pending.push(u);
+        clearTimeout(timer);
+        timer = setTimeout(flush, 500);
+      });
+      setSession({ ydoc, provider: null });
+      setStatus((s) => ({ ...s, synced: true, connection: WebSocketStatus.Disconnected }));
+    })();
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+      flush();
+      ydoc.destroy();
+    };
+  }, [id]);
+
   // One live connection per open document.
   useEffect(() => {
+    if (startedOffline.current) return;
     const ydoc = new Y.Doc();
     const provider = new HocuspocusProvider({
       url: collabUrl(),
@@ -69,7 +108,24 @@ function DocView({ id }: { id: string }) {
     provider.on('unsyncedChanges', ({ number }: { number: number }) => update({ unsynced: number }));
     provider.on('authenticationFailed', ({ reason }: { reason: string }) => update({ failed: reason || 'denied' }));
     setSession({ ydoc, provider });
+
+    // Desktop: keep this document in the offline copy, and mark changes the server has not confirmed.
+    let save: ReturnType<typeof setTimeout> | undefined;
+    const keep = () => {
+      clearTimeout(save);
+      save = setTimeout(() => {
+        void offlineStore().putDoc(id, Y.encodeStateAsUpdate(ydoc), provider.unsyncedChanges > 0);
+      }, 1000);
+    };
+    if (isDesktop) {
+      provider.on('synced', keep);
+      ydoc.on('update', keep);
+    }
     return () => {
+      if (isDesktop) {
+        clearTimeout(save);
+        void offlineStore().putDoc(id, Y.encodeStateAsUpdate(ydoc), provider.unsyncedChanges > 0);
+      }
       provider.destroy();
       ydoc.destroy();
     };
@@ -79,7 +135,7 @@ function DocView({ id }: { id: string }) {
   const [linked, setLinked] = useState<TreeNode | null>(null);
   const inTree = ws.byId.get(id);
   useEffect(() => {
-    if (inTree || ws.loading) return;
+    if (inTree || ws.loading || offline) return;
     let cancelled = false;
     api<TreeNode>(`/api/nodes/${id}`)
       .then((n) => !cancelled && setLinked(n))
@@ -89,7 +145,7 @@ function DocView({ id }: { id: string }) {
     return () => {
       cancelled = true;
     };
-  }, [id, inTree, ws.loading]);
+  }, [id, inTree, ws.loading, offline]);
   const node = inTree ?? linked;
   const canEdit = atLeast(node?.role, 'editor');
   const [sharing, setSharing] = useState(false);
@@ -122,6 +178,16 @@ function DocView({ id }: { id: string }) {
   const removedWhileOpen = wasInTree.current && !inTree && !ws.loading;
 
   if (status.failed || removedWhileOpen) {
+    if (status.failed === 'not_offline') {
+      return (
+        <div className="empty-state">
+          <FileText size={40} strokeWidth={1.4} />
+          <h2>Not available offline</h2>
+          <p className="muted">This document has not been opened on this computer yet. It opens once you are back online.</p>
+          <Link className="btn" to="/">Go to home</Link>
+        </div>
+      );
+    }
     const gone = removedWhileOpen || /not_found|permission/i.test(status.failed ?? '');
     return (
       <div className="empty-state">
@@ -179,7 +245,7 @@ function DocView({ id }: { id: string }) {
               Edited by {node.updatedBy.id === user?.id ? 'you' : node.updatedBy.name} {timeAgo(node.updatedAt)}
             </span>
           )}
-          {session && user && <PresenceBar provider={session.provider} selfId={user.id} />}
+          {session?.provider && user && <PresenceBar provider={session.provider} selfId={user.id} />}
           <button
             className="icon-btn"
             title="Download as Markdown (.md)"
@@ -189,7 +255,7 @@ function DocView({ id }: { id: string }) {
           >
             <Download size={18} />
           </button>
-          <button
+          {!offline && <><button
             className={`icon-btn${panel === 'comments' ? ' active' : ''}`}
             title="Comments"
             aria-label="Comments"
@@ -213,7 +279,8 @@ function DocView({ id }: { id: string }) {
           >
             <History size={18} />
           </button>
-          {node && (
+          </>}
+          {node && !offline && (
             <button className="btn primary share-btn" onClick={() => setSharing(true)}>
               {node.shared || breadcrumbs(ws.byId, id).some((f) => f.shared) ? <UserPlus size={16} /> : <Lock size={15} />} Share
             </button>
@@ -365,7 +432,11 @@ function SaveIndicator({ status }: { status: SyncStatus }) {
     );
   }
   if (status.connection === WebSocketStatus.Disconnected) {
-    return (
+    return isDesktop ? (
+      <span className="save-state" title="Changes are saved on this computer and sent when the server is reachable again.">
+        <CloudOff size={16} /> Offline, saved on this computer
+      </span>
+    ) : (
       <span className="save-state error" title="Your changes are kept on this page and sent when the connection returns.">
         <CloudOff size={16} /> Offline, reconnecting…
       </span>

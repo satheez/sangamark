@@ -51,6 +51,8 @@ export const UpdateMeBody = z.object({
 export type UpdateMeBody = z.infer<typeof UpdateMeBody>;
 
 export const CreateNodeBody = z.object({
+  /** Set by the desktop apps, which create items offline; repeating a create with the same id is safe. */
+  id: uuid.optional(),
   parentId: uuid.nullable(),
   type: NodeType,
   title,
@@ -130,7 +132,23 @@ export const EditCommentBody = z.object({ body: z.string().trim().min(1).max(10_
 export const SaveDocBody = z.object({
   /** Base64 Yjs update; merged into the stored document (and into open editors). */
   update: z.string().max(20_000_000),
+  /** Changes made offline in a desktop app: saved as an offline-merge version. */
+  offline: z.boolean().optional(),
 });
+
+/** Folder changes made offline, replayed in order when the desktop app reconnects. */
+export const SyncOp = z.discriminatedUnion('op', [
+  z.object({ op: z.literal('create'), id: uuid, parentId: uuid.nullable(), type: NodeType, title }),
+  z.object({ op: z.literal('rename'), id: uuid, title }),
+  z.object({ op: z.literal('move'), id: uuid, parentId: uuid.nullable(), expectedParentId: uuid.nullable(), index: z.number().int().min(0) }),
+  z.object({ op: z.literal('trash'), id: uuid }),
+]);
+export type SyncOp = z.infer<typeof SyncOp>;
+export const SyncOpsBody = z.object({ ops: z.array(SyncOp).max(1000) });
+
+export type SyncResult =
+  | { ok: true; relocated?: boolean }
+  | { ok: false; code: string; message: string };
 export type SaveDocBody = z.infer<typeof SaveDocBody>;
 
 /* ---------- responses ---------- */
@@ -157,6 +175,8 @@ export interface User {
 export interface AuthResult {
   accessToken: string;
   user: User;
+  /** Only for the desktop apps, which keep it in the system keychain. */
+  refreshToken?: string;
 }
 
 export interface TreeNode {

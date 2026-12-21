@@ -7,13 +7,18 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "typecheck": "tsc -p ."
+    "typecheck": "tsc -p .",
+    "dev:desktop": "vite --mode desktop",
+    "build:desktop": "vite build --mode desktop"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",
     "@hocuspocus/provider": "^4.11.0",
     "@sangamark/editor": "workspace:*",
     "@sangamark/shared": "workspace:*",
+    "@sangamark/sync": "workspace:*",
+    "@tauri-apps/api": "^2.13.0",
+    "@tauri-apps/plugin-sql": "^2.7.0",
     "@tiptap/core": "^3.35.3",
     "@tiptap/extension-collaboration": "^3.35.3",
     "@tiptap/extension-collaboration-caret": "^3.35.3",

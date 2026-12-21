@@ -7,6 +7,9 @@ import { HomePage } from './pages/HomePage';
 import { LoginPage } from './pages/LoginPage';
 import { MembersPage } from './pages/MembersPage';
 import { SetupPage } from './pages/SetupPage';
+import { ServerPage } from './pages/ServerPage';
+import { UnsyncedPage } from './pages/UnsyncedPage';
+import { isDesktop } from './lib/platform';
 import { TrashPage } from './pages/TrashPage';
 import { WorkspaceLayout } from './pages/WorkspaceLayout';
 
@@ -18,6 +21,13 @@ export function App() {
 
   if (status === 'loading') {
     return <div className="splash" aria-busy="true" />;
+  }
+  if (status === 'needs-server') {
+    return (
+      <Routes>
+        <Route path="*" element={<ServerPage />} />
+      </Routes>
+    );
   }
   if (status === 'needs-setup') {
     return (
@@ -43,6 +53,7 @@ export function App() {
           <Route path="d/:id" element={<Suspense fallback={null}><DocPage /></Suspense>} />
           <Route path="trash" element={<TrashPage />} />
           <Route path="account" element={<AccountPage />} />
+          {isDesktop && <Route path="unsynced" element={<UnsyncedPage />} />}
           {user?.role === 'admin' && <Route path="members" element={<MembersPage />} />}
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>

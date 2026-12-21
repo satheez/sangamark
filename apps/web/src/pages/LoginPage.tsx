@@ -3,9 +3,10 @@ import type { AuthResult } from '@sangamark/shared';
 import { api, errorMessage } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { AuthCard } from '../components/AuthCard';
+import { isDesktop, serverUrl } from '../lib/platform';
 
 export function LoginPage() {
-  const { signIn } = useAuth();
+  const { signIn, chooseServer } = useAuth();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -38,6 +39,12 @@ export function LoginPage() {
         <button className="btn primary block" disabled={busy}>
           {busy ? 'Signing in…' : 'Sign in'}
         </button>
+        {isDesktop && (
+          <p className="muted small center">
+            {serverUrl().replace(/^https?:\/\//, '')} ·{' '}
+            <button type="button" className="link-btn" onClick={chooseServer}>Change server</button>
+          </p>
+        )}
       </form>
     </AuthCard>
   );

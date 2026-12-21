@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import Fastify, { type FastifyInstance } from 'fastify';
 import cookie from '@fastify/cookie';
+import cors from '@fastify/cors';
 import rateLimit from '@fastify/rate-limit';
 import fastifyStatic from '@fastify/static';
 import { ZodError } from 'zod';
@@ -13,6 +14,7 @@ import { groupRoutes } from './routes/groups.js';
 import { historyRoutes } from './routes/history.js';
 import { commentRoutes } from './routes/comments.js';
 import { notificationRoutes } from './routes/notifications.js';
+import { syncRoutes } from './routes/sync.js';
 import { createNotifier, type Notifier } from './notify.js';
 
 declare module 'fastify' {
@@ -49,6 +51,13 @@ export async function buildApp(config: Config, db: Db, opts: { logger?: boolean 
   });
 
   await app.register(cookie);
+  // The desktop apps load the interface from their own origin and call this server directly.
+  await app.register(cors, {
+    origin: ['tauri://localhost', 'http://tauri.localhost', 'https://tauri.localhost'],
+    allowedHeaders: ['authorization', 'content-type', 'x-sangamark-client'],
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
+    credentials: false,
+  });
   await app.register(rateLimit, { global: false });
 
   const headers = securityHeaders(config.publicUrl);
@@ -105,6 +114,7 @@ export async function buildApp(config: Config, db: Db, opts: { logger?: boolean 
     await historyRoutes(api, deps);
     await commentRoutes(api, deps);
     await notificationRoutes(api, deps);
+    await syncRoutes(api, deps);
     await docRoutes(api, deps);
   });
 
