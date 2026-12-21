@@ -1,0 +1,38 @@
+import { randomBytes } from 'node:crypto';
+
+export interface Config {
+  databaseUrl: string;
+  port: number;
+  host: string;
+  /** Public address people open, e.g. https://docs.example.com */
+  publicUrl: string;
+  sessionSecret: Uint8Array;
+  /** Folder with the built web app; served when present. */
+  webDist: string | null;
+  /** Days a soft-deleted row stays before the purge job removes it. */
+  trashRetentionDays: number;
+  trustProxy: boolean;
+}
+
+export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
+  const databaseUrl = env.DATABASE_URL;
+  if (!databaseUrl) throw new Error('DATABASE_URL is not set');
+
+  let secret = env.SESSION_SECRET;
+  if (!secret) {
+    secret = randomBytes(48).toString('base64url');
+    console.warn('SESSION_SECRET is not set; using a temporary one. Set it in .env so sign-ins survive restarts.');
+  }
+  if (secret.length < 32) throw new Error('SESSION_SECRET must be at least 32 characters');
+
+  return {
+    databaseUrl,
+    port: Number(env.PORT ?? 3000),
+    host: env.HOST ?? '0.0.0.0',
+    publicUrl: (env.PUBLIC_URL ?? 'http://localhost:3000').replace(/\/$/, ''),
+    sessionSecret: new TextEncoder().encode(secret),
+    webDist: env.WEB_DIST ?? null,
+    trashRetentionDays: Number(env.TRASH_RETENTION_DAYS ?? 30),
+    trustProxy: env.TRUST_PROXY !== 'false',
+  };
+}

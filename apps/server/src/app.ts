@@ -1,0 +1,95 @@
+import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
+import Fastify, { type FastifyInstance } from 'fastify';
+import cookie from '@fastify/cookie';
+import rateLimit from '@fastify/rate-limit';
+import fastifyStatic from '@fastify/static';
+import { ZodError } from 'zod';
+import { makeGuards } from './auth.js';
+import type { Config } from './config.js';
+import type { Db } from './db.js';
+import { HttpError } from './errors.js';
+import { authRoutes } from './routes/auth.js';
+import { docRoutes } from './routes/docs.js';
+import { nodeRoutes } from './routes/nodes.js';
+import { userRoutes } from './routes/users.js';
+
+const SECURITY_HEADERS: Record<string, string> = {
+  'x-content-type-options': 'nosniff',
+  'referrer-policy': 'same-origin',
+  'x-frame-options': 'DENY',
+  'content-security-policy':
+    "default-src 'self'; img-src 'self' data: blob: https:; style-src 'self' 'unsafe-inline'; " +
+    "connect-src 'self'; font-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'self'",
+};
+
+export async function buildApp(config: Config, db: Db, opts: { logger?: boolean } = {}): Promise<FastifyInstance> {
+  const app = Fastify({
+    logger: opts.logger ?? true,
+    trustProxy: config.trustProxy,
+    bodyLimit: 2 * 1024 * 1024,
+  });
+
+  await app.register(cookie);
+  await app.register(rateLimit, { global: false });
+
+  app.addHook('onSend', async (_req, reply, payload) => {
+    for (const [k, v] of Object.entries(SECURITY_HEADERS)) reply.header(k, v);
+    return payload;
+  });
+
+  app.setErrorHandler((err, req, reply) => {
+    if (err instanceof ZodError) {
+      const first = err.issues[0];
+      const field = first?.path.join('.');
+      return reply.status(400).send({
+        error: 'invalid_input',
+        message: first ? `${field ? `${field}: ` : ''}${first.message}` : 'Invalid input',
+        details: err.issues,
+      });
+    }
+    if (err instanceof HttpError) {
+      return reply.status(err.statusCode).send({ error: err.code, message: err.message });
+    }
+    const status = (err as { statusCode?: number }).statusCode ?? 500;
+    if (status >= 500) req.log.error(err);
+    return reply.status(status).send({
+      error: status === 429 ? 'rate_limited' : status >= 500 ? 'server_error' : 'bad_request',
+      message: status === 429 ? 'Too many attempts. Wait a minute and try again.' : status >= 500 ? 'Something went wrong on the server' : (err as Error).message,
+    });
+  });
+
+  app.get('/health', async () => {
+    await db.query('SELECT 1');
+    return { ok: true };
+  });
+
+  const deps = { db, config, guards: makeGuards(config, db) };
+  await app.register(async (api) => {
+    await authRoutes(api, deps);
+    await userRoutes(api, deps);
+    await nodeRoutes(api, deps);
+    await docRoutes(api, deps);
+  });
+
+  const webDist = config.webDist ? resolve(config.webDist) : null;
+  if (webDist && existsSync(resolve(webDist, 'index.html'))) {
+    await app.register(fastifyStatic, {
+      root: webDist,
+      setHeaders: (reply, path) => {
+        if (path.includes('/assets/')) reply.header('cache-control', 'public, max-age=31536000, immutable');
+      },
+    });
+    // Client-side routes all load the web app.
+    app.setNotFoundHandler((req, reply) => {
+      if (req.method === 'GET' && !req.url.startsWith('/api/')) {
+        return reply.header('cache-control', 'no-cache').sendFile('index.html');
+      }
+      return reply.status(404).send({ error: 'not_found', message: 'Not found' });
+    });
+  } else {
+    app.setNotFoundHandler((_req, reply) => reply.status(404).send({ error: 'not_found', message: 'Not found' }));
+  }
+
+  return app;
+}

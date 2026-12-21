@@ -1,0 +1,44 @@
+import { useState, type FormEvent } from 'react';
+import type { AuthResult } from '@sangamark/shared';
+import { api, errorMessage } from '../lib/api';
+import { useAuth } from '../lib/auth';
+import { AuthCard } from '../components/AuthCard';
+
+export function LoginPage() {
+  const { signIn } = useAuth();
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      signIn(await api<AuthResult>('/api/auth/login', { method: 'POST', body: { email, password } }));
+    } catch (err) {
+      setError(errorMessage(err));
+      setBusy(false);
+    }
+  }
+
+  return (
+    <AuthCard title="Sign in" subtitle="Use the email and password your admin gave you.">
+      <form onSubmit={submit} className="form">
+        <label>
+          Email
+          <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoFocus autoComplete="email" />
+        </label>
+        <label>
+          Password
+          <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} required autoComplete="current-password" />
+        </label>
+        {error && <p className="form-error" role="alert">{error}</p>}
+        <button className="btn primary block" disabled={busy}>
+          {busy ? 'Signing in…' : 'Sign in'}
+        </button>
+      </form>
+    </AuthCard>
+  );
+}

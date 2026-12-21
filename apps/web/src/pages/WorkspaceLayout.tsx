@@ -1,0 +1,154 @@
+import { useCallback, useRef, useState } from 'react';
+import { Link, NavLink, Outlet, useMatch, useNavigate } from 'react-router-dom';
+import { FilePlus, FileUp, FolderPlus, LogOut, Plus, Trash2, UserCog, Users } from 'lucide-react';
+import { errorMessage } from '../lib/api';
+import { useAuth } from '../lib/auth';
+import { useWorkspace } from '../lib/workspace';
+import { FileTree } from '../components/FileTree';
+import { Logo } from '../components/Logo';
+import { useMenu } from '../components/Menu';
+import { Avatar } from '../components/Avatar';
+import { ToastProvider, useToast } from '../components/Toast';
+
+export function WorkspaceLayout() {
+  return (
+    <ToastProvider>
+      <Shell />
+    </ToastProvider>
+  );
+}
+
+function Shell() {
+  const { user, signOut } = useAuth();
+  const ws = useWorkspace();
+  const toast = useToast();
+  const navigate = useNavigate();
+  const docMatch = useMatch('/d/:id');
+  const activeId = docMatch?.params.id ?? null;
+  const [folderId, setFolderId] = useState<string | null>(null);
+  const [editId, setEditId] = useState<string | null>(null);
+  const newMenu = useMenu();
+  const userMenu = useMenu();
+  const fileInput = useRef<HTMLInputElement>(null);
+
+  // New items go into the folder last clicked (or the open document's folder).
+  const targetFolder = folderId && ws.byId.get(folderId)?.type === 'folder' ? folderId : null;
+  const targetName = targetFolder ? ws.byId.get(targetFolder)?.title : null;
+
+  const create = useCallback(
+    async (parentId: string | null, type: 'doc' | 'folder') => {
+      try {
+        const node = await ws.create(parentId, type, type === 'doc' ? 'Untitled document' : 'New folder');
+        if (type === 'doc') navigate(`/d/${node.id}`, { state: { focusTitle: true } });
+        else {
+          setFolderId(node.id);
+          setEditId(node.id);
+        }
+      } catch (err) {
+        toast.error(errorMessage(err));
+      }
+    },
+    [ws, navigate, toast],
+  );
+
+  async function importFiles(files: FileList | null) {
+    for (const file of Array.from(files ?? [])) {
+      try {
+        const markdown = await file.text();
+        const title = file.name.replace(/\.(md|markdown|txt)$/i, '') || 'Imported document';
+        const node = await ws.create(targetFolder, 'doc', title);
+        navigate(`/d/${node.id}`, { state: { importMarkdown: markdown } });
+      } catch (err) {
+        toast.error(`${file.name}: ${errorMessage(err)}`);
+      }
+    }
+    if (fileInput.current) fileInput.current.value = '';
+  }
+
+  const onEditStarted = useCallback(() => setEditId(null), []);
+
+  return (
+    <div className="app">
+      <aside className="sidebar">
+        <div className="sidebar-top">
+          <Link to="/" className="logo-link" aria-label="Home">
+            <Logo />
+          </Link>
+        </div>
+        <button
+          className="btn new-btn"
+          onClick={(e) => {
+            const r = e.currentTarget.getBoundingClientRect();
+            newMenu.openAt(r.left, r.bottom + 6);
+          }}
+        >
+          <Plus size={18} /> New
+        </button>
+        {newMenu.render([
+          { label: 'Document', icon: <FilePlus size={16} />, hint: targetName ?? undefined, onSelect: () => create(targetFolder, 'doc') },
+          { label: 'Folder', icon: <FolderPlus size={16} />, hint: targetName ?? undefined, onSelect: () => create(targetFolder, 'folder') },
+          'divider',
+          { label: 'Import Markdown file', icon: <FileUp size={16} />, onSelect: () => fileInput.current?.click() },
+        ])}
+        <input
+          ref={fileInput}
+          type="file"
+          accept=".md,.markdown,.txt,text/markdown,text/plain"
+          multiple
+          hidden
+          onChange={(e) => void importFiles(e.target.files)}
+        />
+
+        <div className="sidebar-label">
+          <span>Documents</span>
+          {targetName && (
+            <button className="link-btn" onClick={() => setFolderId(null)} title="New items go to the top level">
+              in {targetName} ×
+            </button>
+          )}
+        </div>
+        <FileTree
+          activeId={activeId}
+          onOpenDoc={(id) => navigate(`/d/${id}`)}
+          onFolderFocus={setFolderId}
+          editId={editId}
+          onEditStarted={onEditStarted}
+          onCreate={create}
+          onError={toast.error}
+        />
+
+        <nav className="sidebar-nav">
+          <NavLink to="/trash">
+            <Trash2 size={16} /> Trash
+          </NavLink>
+          {user?.role === 'admin' && (
+            <NavLink to="/members">
+              <Users size={16} /> Members
+            </NavLink>
+          )}
+        </nav>
+        <button
+          className="user-chip"
+          onClick={(e) => {
+            const r = e.currentTarget.getBoundingClientRect();
+            userMenu.openAt(r.left, r.top - 8);
+          }}
+        >
+          <Avatar name={user?.name ?? ''} />
+          <span className="user-chip-text">
+            <strong>{user?.name}</strong>
+            <span>{user?.email}</span>
+          </span>
+        </button>
+        {userMenu.render([
+          { label: 'Account settings', icon: <UserCog size={16} />, onSelect: () => navigate('/account') },
+          { label: 'Sign out', icon: <LogOut size={16} />, onSelect: () => void signOut() },
+        ])}
+      </aside>
+      <main className="main">
+        {ws.error && <div className="banner">{ws.error}</div>}
+        <Outlet />
+      </main>
+    </div>
+  );
+}
