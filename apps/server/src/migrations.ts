@@ -194,6 +194,49 @@ CREATE INDEX activity_node_live ON activity (node_id, updated_at DESC) WHERE del
 CREATE INDEX activity_session ON activity (node_id, created_by, updated_at DESC) WHERE action = 'edited' AND deleted_at IS NULL;
 `,
   },
+  {
+    id: '0005_comments_notifications',
+    sql: `
+-- A thread is its first comment (thread_id = id); replies share its thread_id.
+-- anchor: Yjs relative positions of the commented text plus the quoted words.
+CREATE TABLE comments (
+  ${STD},
+  node_id     uuid NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+  thread_id   uuid NOT NULL,
+  body        text NOT NULL,
+  mentions    uuid[] NOT NULL DEFAULT '{}',
+  anchor      jsonb,
+  resolved_at timestamptz,
+  resolved_by uuid REFERENCES users(id)
+);
+CREATE INDEX comments_node_live ON comments (node_id, created_at) WHERE deleted_at IS NULL;
+CREATE INDEX comments_thread ON comments (thread_id);
+
+-- People who get told about changes to a document (owners always are).
+CREATE TABLE follows (
+  ${STD},
+  node_id uuid NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+  user_id uuid NOT NULL REFERENCES users(id)
+);
+CREATE UNIQUE INDEX follows_live ON follows (node_id, user_id) WHERE deleted_at IS NULL;
+
+-- type: mention | shared | reply | comment | edited | restored | sync_failed
+CREATE TABLE notifications (
+  ${STD},
+  user_id    uuid NOT NULL REFERENCES users(id),
+  type       text NOT NULL,
+  node_id    uuid REFERENCES nodes(id) ON DELETE CASCADE,
+  actor_id   uuid REFERENCES users(id),
+  data       jsonb NOT NULL DEFAULT '{}',
+  read_at    timestamptz,
+  emailed_at timestamptz
+);
+CREATE INDEX notifications_user_live ON notifications (user_id, created_at DESC) WHERE deleted_at IS NULL;
+CREATE INDEX notifications_email_due ON notifications (created_at) WHERE emailed_at IS NULL AND deleted_at IS NULL;
+
+ALTER TABLE users ADD COLUMN notification_prefs jsonb NOT NULL DEFAULT '{}';
+`,
+  },
 ];
 
 export async function migrate(db: Db): Promise<void> {

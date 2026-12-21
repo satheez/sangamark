@@ -29,6 +29,11 @@ Each team runs its own server. Everyone signs in to it from the browser, and lat
   - Restoring a version applies it as a normal edit that everyone sees at once. The text it replaces is saved first, so you can go back.
   - Any version can be copied into a new document.
 - **Changelog:** each document, and each folder with everything in it, has a feed of who edited (grouped into sessions), renamed, moved, shared, restored or deleted what.
+- **Comments:** comment on any selected text, which stays highlighted as people edit around it. You can also comment on the whole document. Reply, @-mention people, resolve, reopen and delete. Commenters can comment without being able to edit.
+- **Notifications:**
+  - A bell shows unread items for mentions, things shared with you, replies, comments and edits to documents you own or follow, and restored versions.
+  - Each kind can go in the app, as a desktop notification, or by email. Mentions, shares and replies are emailed straight away; everything else goes in an hourly digest.
+  - Email needs `SMTP_URL` and is otherwise off.
 - **Live workspace:** new, renamed, moved and deleted items show up for everyone without reloading. If a document is moved to Trash while you have it open, you are told.
 - **Markdown:** import `.md` files and download any document as `.md`.
 - **Trash:** a deleted folder goes to Trash with everything inside it. Items can be restored for 30 days and are then purged.
@@ -111,6 +116,6 @@ deploy/       Docker Compose, Caddy, backup and restore scripts
 2. ~~Live co-editing, presence and cursors~~
 3. ~~Permissions and sharing (Owner, Editor, Commenter, Viewer)~~
 4. ~~Version history, changelog and restore~~
-5. Notifications
+5. ~~Comments and notifications~~
 6. Mac and Windows apps with offline sync
 7. Hardening, backups and upgrades

@@ -9,6 +9,7 @@ import type { HocuspocusProvider } from '@hocuspocus/provider';
 import type * as Y from 'yjs';
 import { contentExtensions, DOC_FIELD } from '@sangamark/editor';
 import { Toolbar, promptLink } from './Toolbar';
+import { CommentHighlights } from '../lib/anchors';
 
 interface Props {
   ydoc: Y.Doc;
@@ -47,6 +48,7 @@ export function DocEditor({ ydoc, editable, provider, user, initialMarkdown, onI
         Placeholder.configure({ placeholder: 'Start writing…' }),
         Markdown,
         LinkShortcut,
+        CommentHighlights,
       ],
       editable,
       editorProps: {

@@ -1,5 +1,5 @@
-import { useState, type FormEvent } from 'react';
-import type { User } from '@sangamark/shared';
+import { useEffect, useState, type FormEvent } from 'react';
+import type { Channels, NotificationPrefs, NotificationType, User } from '@sangamark/shared';
 import { api, errorMessage } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { useToast } from '../components/Toast';
@@ -69,6 +69,8 @@ export function AccountPage() {
         </div>
       </form>
 
+      <NotificationSettings />
+
       <div className="card">
         <h2>Sessions</h2>
         <p className="muted small">Sign out of Sangamark on every browser and device, including this one.</p>
@@ -83,6 +85,88 @@ export function AccountPage() {
           Sign out everywhere
         </button>
       </div>
+    </div>
+  );
+}
+
+const TYPE_LABEL: Record<NotificationType, string> = {
+  mention: 'Someone mentions you',
+  shared: 'Something is shared with you',
+  reply: 'Replies to your comment threads',
+  comment: 'Comments on documents you own or follow',
+  edited: 'Edits to documents you own or follow',
+  restored: 'A version is restored',
+  sync_failed: 'Your offline changes could not sync',
+};
+
+function NotificationSettings() {
+  const toast = useToast();
+  const [prefs, setPrefs] = useState<NotificationPrefs | null>(null);
+  const [emailEnabled, setEmailEnabled] = useState(false);
+  const [permission, setPermission] = useState(typeof Notification === 'undefined' ? 'unsupported' : Notification.permission);
+
+  useEffect(() => {
+    api<{ prefs: NotificationPrefs; emailEnabled: boolean }>('/api/notifications/prefs')
+      .then((r) => {
+        setPrefs(r.prefs);
+        setEmailEnabled(r.emailEnabled);
+      })
+      .catch((err) => toast.error(errorMessage(err)));
+  }, [toast]);
+
+  async function set(type: NotificationType, channel: keyof Channels, on: boolean) {
+    setPrefs((p) => (p ? { ...p, [type]: { ...p[type], [channel]: on } } : p));
+    try {
+      const r = await api<{ prefs: NotificationPrefs }>('/api/notifications/prefs', { method: 'PUT', body: { [type]: { [channel]: on } } });
+      setPrefs(r.prefs);
+    } catch (err) {
+      toast.error(errorMessage(err));
+    }
+  }
+
+  return (
+    <div className="card">
+      <h2>Notifications</h2>
+      {permission === 'default' && (
+        <p className="small">
+          <button className="btn small" onClick={async () => setPermission(await Notification.requestPermission())}>
+            Turn on desktop notifications
+          </button>{' '}
+          <span className="muted">so they appear even when this tab is in the background.</span>
+        </p>
+      )}
+      {permission === 'denied' && <p className="muted small">Desktop notifications are blocked in your browser settings.</p>}
+      {!emailEnabled && <p className="muted small">Email is not set up on this server, so only in-app and desktop notifications are sent.</p>}
+      {prefs && (
+        <table className="table prefs">
+          <thead>
+            <tr>
+              <th>Tell me when</th>
+              <th>In app</th>
+              <th>Desktop</th>
+              <th>Email</th>
+            </tr>
+          </thead>
+          <tbody>
+            {(Object.keys(TYPE_LABEL) as NotificationType[]).map((t) => (
+              <tr key={t}>
+                <td>{TYPE_LABEL[t]}</td>
+                {(['app', 'desktop', 'email'] as const).map((ch) => (
+                  <td key={ch}>
+                    <input
+                      type="checkbox"
+                      aria-label={`${TYPE_LABEL[t]}: ${ch}`}
+                      checked={prefs[t][ch]}
+                      disabled={ch === 'email' && !emailEnabled}
+                      onChange={(e) => void set(t, ch, e.target.checked)}
+                    />
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
     </div>
   );
 }

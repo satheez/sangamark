@@ -3,6 +3,7 @@ import type { Db } from '../db.js';
 import type { makeGuards } from '../auth.js';
 import type { Collab } from '../collab.js';
 import type { EventBus, Presence } from '../events.js';
+import type { Notifier } from '../notify.js';
 
 export interface RouteDeps {
   db: Db;
@@ -11,4 +12,5 @@ export interface RouteDeps {
   bus: EventBus;
   presence: Presence;
   collab: Collab;
+  notifier: Notifier;
 }

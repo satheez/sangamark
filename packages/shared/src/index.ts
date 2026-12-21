@@ -94,6 +94,39 @@ export const GroupBody = z.object({
 });
 export const GroupMembersBody = z.object({ userIds: z.array(uuid).max(1000) });
 
+export const NotificationType = z.enum(['mention', 'shared', 'reply', 'comment', 'edited', 'restored', 'sync_failed']);
+export type NotificationType = z.infer<typeof NotificationType>;
+export const Channels = z.object({ app: z.boolean(), desktop: z.boolean(), email: z.boolean() });
+export type Channels = z.infer<typeof Channels>;
+export type NotificationPrefs = Record<NotificationType, Channels>;
+
+/** Defaults for each kind of notification; people change them in Account settings. */
+export const DEFAULT_PREFS: NotificationPrefs = {
+  mention: { app: true, desktop: true, email: true },
+  shared: { app: true, desktop: false, email: true },
+  reply: { app: true, desktop: true, email: false },
+  comment: { app: true, desktop: false, email: false },
+  edited: { app: true, desktop: false, email: false },
+  restored: { app: true, desktop: false, email: false },
+  sync_failed: { app: true, desktop: true, email: false },
+};
+export const PrefsBody = z.partialRecord(NotificationType, Channels.partial());
+
+export const CommentAnchor = z.object({
+  /** Base64 Yjs relative positions of the start and end of the commented text. */
+  from: z.string().max(2000),
+  to: z.string().max(2000),
+  quote: z.string().max(2000),
+});
+export type CommentAnchor = z.infer<typeof CommentAnchor>;
+export const NewThreadBody = z.object({
+  body: z.string().trim().min(1).max(10_000),
+  mentions: z.array(uuid).max(50).default([]),
+  anchor: CommentAnchor.nullable().default(null),
+});
+export const ReplyBody = z.object({ body: z.string().trim().min(1).max(10_000), mentions: z.array(uuid).max(50).default([]) });
+export const EditCommentBody = z.object({ body: z.string().trim().min(1).max(10_000) });
+
 export const SaveDocBody = z.object({
   /** Base64 Yjs update; merged into the stored document (and into open editors). */
   update: z.string().max(20_000_000),
@@ -235,6 +268,39 @@ export interface ActivityEntry {
   endedAt: string;
 }
 
+export interface CommentItem {
+  id: string;
+  body: string;
+  mentions: UserRef[];
+  author: UserRef | null;
+  createdAt: string;
+  updatedAt: string;
+  edited: boolean;
+}
+
+export interface CommentThread {
+  id: string;
+  anchor: CommentAnchor | null;
+  resolvedAt: string | null;
+  resolvedBy: UserRef | null;
+  comments: CommentItem[];
+}
+
+export interface NotificationItem {
+  id: string;
+  type: NotificationType;
+  node: { id: string; title: string; type: NodeType } | null;
+  actor: UserRef | null;
+  data: Record<string, unknown>;
+  createdAt: string;
+  readAt: string | null;
+}
+
+export interface NotificationList {
+  items: NotificationItem[];
+  unread: number;
+}
+
 export interface PresenceUser {
   id: string;
   name: string;
@@ -244,6 +310,8 @@ export interface PresenceUser {
 /** Events streamed from GET /api/events. */
 export type WorkspaceEvent =
   | { type: 'tree' }
+  | { type: 'notification'; userId: string; item: NotificationItem }
+  | { type: 'comments'; docId: string }
   | { type: 'node'; id: string; updatedAt: string; updatedBy: UserRef | null }
   | { type: 'presence'; docId: string; users: PresenceUser[] };
 

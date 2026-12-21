@@ -22,8 +22,13 @@ void runPurge();
 const purgeTimer = setInterval(runPurge, 24 * 60 * 60 * 1000);
 purgeTimer.unref();
 
+// Hourly email digest of notifications not sent straight away.
+const digestTimer = setInterval(() => void app.notifier.sendDigests().catch((err) => app.log.error(err, 'digest failed')), 60 * 60 * 1000);
+digestTimer.unref();
+
 const shutdown = async () => {
   clearInterval(purgeTimer);
+  clearInterval(digestTimer);
   await app.close();
   await db.end();
   process.exit(0);

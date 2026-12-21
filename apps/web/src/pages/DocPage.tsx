@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
-import { CloudAlert, CloudCheck, CloudOff, Download, Eye, FileText, History, LoaderCircle, Lock, Trash2, UserPlus } from 'lucide-react';
+import { CloudAlert, CloudCheck, CloudOff, Download, Eye, FileText, History, LoaderCircle, Lock, MessageSquare, Trash2, UserPlus } from 'lucide-react';
 import type { Editor } from '@tiptap/react';
 import { HocuspocusProvider, WebSocketStatus } from '@hocuspocus/provider';
 import * as Y from 'yjs';
@@ -14,6 +14,7 @@ import { PresenceBar } from '../components/PresenceBar';
 import { ShareDialog } from '../components/ShareDialog';
 import { HistoryPanel } from '../components/HistoryPanel';
 import { VersionView } from '../components/VersionView';
+import { CommentsPanel } from '../components/CommentsPanel';
 import { useToast } from '../components/Toast';
 
 const collabUrl = () => `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/collab`;
@@ -92,7 +93,21 @@ function DocView({ id }: { id: string }) {
   const node = inTree ?? linked;
   const canEdit = atLeast(node?.role, 'editor');
   const [sharing, setSharing] = useState(false);
-  const [historyOpen, setHistoryOpen] = useState(false);
+  const focusThread = new URLSearchParams(location.search).get('comment');
+  const [panel, setPanel] = useState<'history' | 'comments' | null>(focusThread ? 'comments' : null);
+  useEffect(() => {
+    // A notification about a comment opens the comments on that thread.
+    if (focusThread) {
+      setPanel('comments');
+      setVersionId(null);
+    }
+  }, [focusThread]);
+  const historyOpen = panel === 'history';
+  const setHistoryOpen = (open: boolean | ((o: boolean) => boolean)) =>
+    setPanel((p) => {
+      const next = typeof open === 'function' ? open(p === 'history') : open;
+      return next ? 'history' : p === 'history' ? null : p;
+    });
   const [versionId, setVersionId] = useState<string | null>(null);
   const [historyKey, setHistoryKey] = useState(0);
 
@@ -175,6 +190,18 @@ function DocView({ id }: { id: string }) {
             <Download size={18} />
           </button>
           <button
+            className={`icon-btn${panel === 'comments' ? ' active' : ''}`}
+            title="Comments"
+            aria-label="Comments"
+            aria-pressed={panel === 'comments'}
+            onClick={() => {
+              setPanel((p) => (p === 'comments' ? null : 'comments'));
+              setVersionId(null);
+            }}
+          >
+            <MessageSquare size={18} />
+          </button>
+          <button
             className={`icon-btn${historyOpen ? ' active' : ''}`}
             title="Version history and changes"
             aria-label="Version history"
@@ -242,6 +269,16 @@ function DocView({ id }: { id: string }) {
         </div>
       )}
       </div>
+      {panel === 'comments' && (
+        <CommentsPanel
+          docId={id}
+          editor={versionId ? null : editor}
+          canComment={atLeast(node?.role, 'commenter')}
+          canModerate={canEdit}
+          focusThread={focusThread}
+          onClose={() => setPanel(null)}
+        />
+      )}
       {historyOpen && (
         <HistoryPanel
           docId={id}

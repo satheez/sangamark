@@ -11,6 +11,7 @@ import type { Role } from '@sangamark/shared';
 import type { Config } from './config.js';
 import { one, tx, type Db } from './db.js';
 import type { EventBus, Presence } from './events.js';
+import type { Notifier } from './notify.js';
 import { newId } from './ids.js';
 import { createVersion, lastVersionAt, recordEdit } from './history.js';
 
@@ -31,7 +32,7 @@ interface PendingUpdate {
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-export function createCollab(config: Config, db: Db, bus: EventBus, presence: Presence) {
+export function createCollab(config: Config, db: Db, bus: EventBus, presence: Presence, notifier: Notifier) {
   /** Changes received since the last save, per document, kept for the change history. */
   const pending = new Map<string, PendingUpdate[]>();
 
@@ -181,7 +182,12 @@ export function createCollab(config: Config, db: Db, bus: EventBus, presence: Pr
         );
       });
       const editors = [...new Set(changes.map((ch) => ch.userId))];
-      for (const userId of editors) await recordEdit(db, documentName, userId);
+      for (const userId of editors) {
+        // A new editing session tells the owner and followers (once per session, not per keystroke).
+        if (await recordEdit(db, documentName, userId)) {
+          await notifier.notify({ type: 'edited', userIds: await notifier.watchers(db, documentName), nodeId: documentName, actorId: userId });
+        }
+      }
       if (editors.length) await noteChanges(documentName, editors);
       if (saved && lastEditor) {
         bus.publish({

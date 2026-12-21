@@ -53,6 +53,10 @@ export async function eventRoutes(app: FastifyInstance, { db, config, guards, bu
         if (visible.has(e.id)) write(e);
       } else if (e.type === 'presence') {
         if (visible.has(e.docId)) write(e);
+      } else if (e.type === 'notification') {
+        if (e.userId === me.id) write(e);
+      } else if (e.type === 'comments') {
+        if (visible.has(e.docId)) write(e);
       }
     });
     const heartbeat = setInterval(() => res.write(': ping\n\n'), HEARTBEAT_MS);

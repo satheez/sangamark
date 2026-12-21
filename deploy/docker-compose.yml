@@ -10,6 +10,8 @@ services:
       SESSION_SECRET: ${SESSION_SECRET:?set SESSION_SECRET in .env}
       PUBLIC_URL: https://${DOMAIN:?set DOMAIN in .env}
       TRASH_RETENTION_DAYS: ${TRASH_RETENTION_DAYS:-30}
+      SMTP_URL: ${SMTP_URL:-}
+      SMTP_FROM: ${SMTP_FROM:-Sangamark <no-reply@localhost>}
     depends_on:
       postgres:
         condition: service_healthy

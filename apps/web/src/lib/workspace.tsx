@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { buildTree, type NodeType, type PresenceUser, type TreeItem, type TreeNode, type WorkspaceEvent } from '@sangamark/shared';
+import { buildTree, type NodeType, type NotificationItem, type NotificationList, type PresenceUser, type TreeItem, type TreeNode, type WorkspaceEvent } from '@sangamark/shared';
 import { api, errorMessage, getAccessToken } from './api';
 
 interface Workspace {
@@ -10,6 +10,11 @@ interface Workspace {
   error: string | null;
   /** Who has each document open right now. */
   presence: Record<string, PresenceUser[]>;
+  /** Bumped when a document's comments change, so open panels reload. */
+  commentsTick: Record<string, number>;
+  notifications: NotificationItem[];
+  unread: number;
+  markRead: (ids?: string[]) => Promise<void>;
   reload: () => Promise<void>;
   create: (parentId: string | null, type: NodeType, title: string) => Promise<TreeNode>;
   rename: (id: string, title: string) => Promise<void>;
@@ -38,6 +43,30 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const [presence, setPresence] = useState<Record<string, PresenceUser[]>>({});
+  const [commentsTick, setCommentsTick] = useState<Record<string, number>>({});
+  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [unread, setUnread] = useState(0);
+
+  const loadNotifications = useCallback(async () => {
+    try {
+      const list = await api<NotificationList>('/api/notifications');
+      setNotifications(list.items);
+      setUnread(list.unread);
+    } catch {
+      /* the bell just stays as it was */
+    }
+  }, []);
+
+  const markRead = useCallback(async (ids?: string[]) => {
+    const now = new Date().toISOString();
+    setNotifications((prev) => prev.map((n) => (!ids || ids.includes(n.id) ? { ...n, readAt: n.readAt ?? now } : n)));
+    setUnread((u) => (ids ? Math.max(0, u - ids.length) : 0));
+    await api('/api/notifications/read', { method: 'POST', body: ids ? { ids } : {} }).catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    void loadNotifications();
+  }, [loadNotifications]);
 
   useEffect(() => {
     void reload();
@@ -58,6 +87,13 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
 
     const handle = (e: WorkspaceEvent | { type: 'hello'; presence: Record<string, PresenceUser[]> }) => {
       if (e.type === 'hello') setPresence(e.presence);
+      else if (e.type === 'notification') {
+        if (!e.item.readAt) {
+          setNotifications((prev) => [e.item, ...prev.filter((n) => n.id !== e.item.id)].slice(0, 50));
+          setUnread((u) => u + 1);
+        }
+        showDesktopNotification(e.item);
+      } else if (e.type === 'comments') setCommentsTick((t) => ({ ...t, [e.docId]: (t[e.docId] ?? 0) + 1 }));
       else if (e.type === 'tree') scheduleReload();
       else if (e.type === 'node')
         setNodes((prev) => prev.map((n) => (n.id === e.id ? { ...n, updatedAt: e.updatedAt, updatedBy: e.updatedBy } : n)));
@@ -156,8 +192,11 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<Workspace>(() => {
     const byId = new Map(nodes.map((n) => [n.id, n]));
-    return { nodes, tree: buildTree(nodes), byId, loading, error, presence, reload, create, rename, move, trash, patchLocal };
-  }, [nodes, loading, error, presence, reload, create, rename, move, trash, patchLocal]);
+    return {
+      nodes, tree: buildTree(nodes), byId, loading, error, presence, commentsTick, notifications, unread, markRead,
+      reload, create, rename, move, trash, patchLocal,
+    };
+  }, [nodes, loading, error, presence, commentsTick, notifications, unread, markRead, reload, create, rename, move, trash, patchLocal]);
 
   return <WorkspaceContext.Provider value={value}>{children}</WorkspaceContext.Provider>;
 }
@@ -179,4 +218,46 @@ export function breadcrumbs(byId: Map<string, TreeNode>, id: string): TreeNode[]
     cur = n.parentId;
   }
   return trail;
+}
+
+/** A system notification when the tab is in the background and the person turned these on. */
+function showDesktopNotification(item: NotificationItem) {
+  if (!item.data.desktop || typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+  if (document.visibilityState === 'visible' && document.hasFocus()) return;
+  const n = new Notification(notificationText(item), {
+    body: typeof item.data.excerpt === 'string' ? item.data.excerpt : undefined,
+    tag: item.id,
+  });
+  n.onclick = () => {
+    window.focus();
+    if (item.node?.type === 'doc') location.assign(notificationHref(item));
+  };
+}
+
+export function notificationText(n: NotificationItem): string {
+  const who = n.actor?.name ?? 'Someone';
+  const what = n.node ? `“${n.node.title}”` : 'a document';
+  switch (n.type) {
+    case 'mention':
+      return `${who} mentioned you in ${what}`;
+    case 'shared':
+      return `${who} shared ${what} with you`;
+    case 'reply':
+      return `${who} replied in ${what}`;
+    case 'comment':
+      return `${who} commented on ${what}`;
+    case 'edited':
+      return `${who} edited ${what}`;
+    case 'restored':
+      return `${who} restored an earlier version of ${what}`;
+    default:
+      return `Changes to ${what} could not be synced`;
+  }
+}
+
+export function notificationHref(n: NotificationItem): string {
+  if (!n.node) return '/';
+  if (n.node.type !== 'doc') return '/';
+  const thread = typeof n.data.threadId === 'string' ? `?comment=${n.data.threadId}` : '';
+  return `/d/${n.node.id}${thread}`;
 }

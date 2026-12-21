@@ -12,6 +12,7 @@ import { ToastProvider, useToast } from '../components/Toast';
 import { ShareDialog } from '../components/ShareDialog';
 import { ActivityList } from '../components/ActivityList';
 import { Modal } from '../components/Modal';
+import { NotificationsMenu } from '../components/NotificationsMenu';
 import { atLeast } from '@sangamark/shared';
 
 export function WorkspaceLayout() {
@@ -133,6 +134,7 @@ function Shell() {
         )}
 
         <nav className="sidebar-nav">
+          <NotificationsMenu />
           <NavLink to="/trash">
             <Trash2 size={16} /> Trash
           </NavLink>

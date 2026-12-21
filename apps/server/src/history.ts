@@ -23,8 +23,8 @@ export async function recordActivity(
   );
 }
 
-/** Extends the person's current editing session on this document, or starts a new one. */
-export async function recordEdit(db: Queryable, nodeId: string, userId: string): Promise<void> {
+/** Extends the person's current editing session on this document, or starts a new one (returns true). */
+export async function recordEdit(db: Queryable, nodeId: string, userId: string): Promise<boolean> {
   const res = await db.query(
     `UPDATE activity SET updated_at = now(), updated_by = $2
       WHERE id = (
@@ -34,7 +34,9 @@ export async function recordEdit(db: Queryable, nodeId: string, userId: string):
          ORDER BY updated_at DESC LIMIT 1)`,
     [nodeId, userId, EDIT_SESSION_GAP_MINUTES],
   );
-  if (res.rowCount === 0) await recordActivity(db, nodeId, userId, 'edited');
+  if (res.rowCount !== 0) return false;
+  await recordActivity(db, nodeId, userId, 'edited');
+  return true;
 }
 
 export async function createVersion(

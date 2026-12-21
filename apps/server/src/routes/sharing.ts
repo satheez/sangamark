@@ -38,7 +38,7 @@ interface GrantRow {
   depth: number;
 }
 
-export async function sharingRoutes(app: FastifyInstance, { db, guards, bus, collab }: RouteDeps) {
+export async function sharingRoutes(app: FastifyInstance, { db, guards, bus, collab, notifier }: RouteDeps) {
   const signedIn = { preHandler: guards.requireUser };
 
   /** Whether the user may change who can access this node. */
@@ -134,7 +134,7 @@ export async function sharingRoutes(app: FastifyInstance, { db, guards, bus, col
     const { id } = IdParams.parse(req.params);
     const body = GrantBody.parse(req.body);
     const principalId = body.principalType === 'everyone' ? null : body.principalId;
-    await tx(db, async (c) => {
+    const isNew = await tx(db, async (c) => {
       const node = await liveNode(c, id);
       if (!(await canManage(c, me.id, node))) throw forbidden('You cannot change who has access to this');
       if (body.principalType === 'user') {
@@ -185,8 +185,23 @@ export async function sharingRoutes(app: FastifyInstance, { db, guards, bus, col
         ip: req.ip,
         details: { principalType: body.principalType, principalId, role: body.role, previous: existing?.role ?? null },
       });
+      return !existing;
     });
     await accessChanged(id);
+    // Tell the people it was shared with (not "everyone": that would mail the whole server).
+    if (isNew && body.principalType !== 'everyone') {
+      const userIds =
+        body.principalType === 'user'
+          ? [principalId!]
+          : (
+              await many<{ user_id: string }>(
+                db,
+                `SELECT user_id FROM group_members WHERE group_id = $1 AND deleted_at IS NULL`,
+                [principalId],
+              )
+            ).map((r) => r.user_id);
+      await notifier.notify({ type: 'shared', userIds, nodeId: id, actorId: me.id, data: { role: body.role } });
+    }
     return { ok: true };
   });
 

@@ -11,6 +11,15 @@ import { EventBus, Presence } from './events.js';
 import { eventRoutes } from './routes/events.js';
 import { groupRoutes } from './routes/groups.js';
 import { historyRoutes } from './routes/history.js';
+import { commentRoutes } from './routes/comments.js';
+import { notificationRoutes } from './routes/notifications.js';
+import { createNotifier, type Notifier } from './notify.js';
+
+declare module 'fastify' {
+  interface FastifyInstance {
+    notifier: Notifier;
+  }
+}
 import { sharingRoutes } from './routes/sharing.js';
 import type { Config } from './config.js';
 import type { Db } from './db.js';
@@ -76,7 +85,8 @@ export async function buildApp(config: Config, db: Db, opts: { logger?: boolean 
 
   const bus = new EventBus();
   const presence = new Presence(bus);
-  const collab = createCollab(config, db, bus, presence);
+  const notifier = createNotifier(config, db, bus);
+  const collab = createCollab(config, db, bus, presence, notifier);
   app.server.on('upgrade', (req, socket, head) => {
     if (!collab.handleUpgrade(req, socket, head)) socket.destroy();
   });
@@ -84,7 +94,7 @@ export async function buildApp(config: Config, db: Db, opts: { logger?: boolean 
     await collab.close();
   });
 
-  const deps = { db, config, guards: makeGuards(config, db), bus, presence, collab };
+  const deps = { db, config, guards: makeGuards(config, db), bus, presence, collab, notifier };
   await app.register(async (api) => {
     await eventRoutes(api, deps);
     await authRoutes(api, deps);
@@ -93,6 +103,8 @@ export async function buildApp(config: Config, db: Db, opts: { logger?: boolean 
     await sharingRoutes(api, deps);
     await groupRoutes(api, deps);
     await historyRoutes(api, deps);
+    await commentRoutes(api, deps);
+    await notificationRoutes(api, deps);
     await docRoutes(api, deps);
   });
 
@@ -115,5 +127,6 @@ export async function buildApp(config: Config, db: Db, opts: { logger?: boolean 
     app.setNotFoundHandler((_req, reply) => reply.status(404).send({ error: 'not_found', message: 'Not found' }));
   }
 
+  app.decorate('notifier', notifier);
   return app;
 }

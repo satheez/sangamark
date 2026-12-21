@@ -16,6 +16,9 @@ export interface Config {
   versionQuietMs: number;
   /** During long editing, save a version at least this often (ms). */
   versionMaxMs: number;
+  /** e.g. smtps://user:pass@smtp.example.com:465 — email is off when unset. */
+  smtpUrl: string | null;
+  smtpFrom: string;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -40,5 +43,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     trustProxy: env.TRUST_PROXY !== 'false',
     versionQuietMs: Number(env.VERSION_QUIET_MS ?? 5 * 60_000),
     versionMaxMs: Number(env.VERSION_MAX_MS ?? 30 * 60_000),
+    smtpUrl: env.SMTP_URL || null,
+    smtpFrom: env.SMTP_FROM ?? 'Sangamark <no-reply@localhost>',
   };
 }

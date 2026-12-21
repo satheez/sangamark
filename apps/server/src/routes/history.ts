@@ -32,7 +32,7 @@ const VERSION_SELECT = `
 
 const dayFmt = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'UTC' });
 
-export async function historyRoutes(app: FastifyInstance, { db, guards, bus, collab }: RouteDeps) {
+export async function historyRoutes(app: FastifyInstance, { db, guards, bus, collab, notifier }: RouteDeps) {
   const signedIn = { preHandler: guards.requireUser };
 
   async function names(ids: string[]): Promise<Map<string, string>> {
@@ -169,6 +169,7 @@ export async function historyRoutes(app: FastifyInstance, { db, guards, bus, col
       name: version.name,
       at: version.created_at.toISOString(),
     });
+    await notifier.notify({ type: 'restored', userIds: await notifier.watchers(db, id), nodeId: id, actorId: me.id });
     return { ok: true };
   });
 
