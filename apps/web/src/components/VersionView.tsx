@@ -4,6 +4,7 @@ import { diffWordsWithSpace } from 'diff';
 import { Copy, History, RotateCcw, X } from 'lucide-react';
 import type { TreeNode, VersionDetail } from '@sangamark/shared';
 import { contentExtensions } from '@sangamark/editor';
+import { serverUrl } from '../lib/platform';
 import { api, errorMessage } from '../lib/api';
 import { formatFull, versionLabel } from '../lib/activity';
 import { useToast } from './Toast';
@@ -37,7 +38,7 @@ export function VersionView({ docId, versionId, canEdit, onClose, onRestored, on
 
   const editor = useEditor(
     {
-      extensions: contentExtensions(),
+      extensions: contentExtensions({ imageBase: serverUrl() || undefined }),
       content: (version?.content as object) ?? '',
       editable: false,
       editorProps: { attributes: { class: 'doc-content' } },

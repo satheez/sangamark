@@ -30,7 +30,12 @@ const uuid = z.uuid();
 export const SetupBody = z.object({ name: personName, email, password });
 export type SetupBody = z.infer<typeof SetupBody>;
 
-export const LoginBody = z.object({ email, password: z.string().min(1).max(200) });
+export const LoginBody = z.object({
+  email,
+  password: z.string().min(1).max(200),
+  /** Two-step sign-in code, when the account has it turned on. */
+  code: z.string().max(10).optional(),
+});
 export type LoginBody = z.infer<typeof LoginBody>;
 
 export const CreateUserBody = z.object({ name: personName, email, password, role: UserRole.default('member') });
@@ -40,6 +45,8 @@ export const UpdateUserBody = z.object({
   name: personName.optional(),
   role: UserRole.optional(),
   disabled: z.boolean().optional(),
+  /** Turns off someone's two-step sign-in (they lost their phone). */
+  resetTwoStep: z.literal(true).optional(),
 });
 export type UpdateUserBody = z.infer<typeof UpdateUserBody>;
 
@@ -165,6 +172,7 @@ export interface User {
   role: UserRole;
   avatarUrl: string | null;
   disabled: boolean;
+  twoStep: boolean;
   lastLoginAt: string | null;
   createdAt: string;
   createdBy: UserRef | null;
@@ -319,6 +327,32 @@ export interface NotificationItem {
 export interface NotificationList {
   items: NotificationItem[];
   unread: number;
+}
+
+export interface ServerStatus {
+  version: string;
+  startedAt: string;
+  users: { active: number; disabled: number };
+  documents: number;
+  folders: number;
+  databaseBytes: number;
+  uploadsBytes: number;
+  openDocuments: number;
+  liveConnections: number;
+  eventStreams: number;
+  emailEnabled: boolean;
+  backups: { name: string; bytes: number; at: string }[] | null;
+}
+
+export interface AuditEntry {
+  id: string;
+  action: string;
+  actor: UserRef | null;
+  targetType: string | null;
+  targetId: string | null;
+  ip: string | null;
+  details: Record<string, unknown>;
+  at: string;
 }
 
 export interface PresenceUser {

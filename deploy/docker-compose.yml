@@ -12,6 +12,12 @@ services:
       TRASH_RETENTION_DAYS: ${TRASH_RETENTION_DAYS:-30}
       SMTP_URL: ${SMTP_URL:-}
       SMTP_FROM: ${SMTP_FROM:-Sangamark <no-reply@localhost>}
+      UPLOAD_DIR: /data/uploads
+      BACKUP_DIR: /backups
+      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-20}
+    volumes:
+      - uploads:/data/uploads
+      - ./backups:/backups:ro
     depends_on:
       postgres:
         condition: service_healthy
@@ -31,6 +37,33 @@ services:
       timeout: 5s
       retries: 10
 
+  # Optional nightly backups: docker compose --profile backup up -d
+  backup:
+    image: postgres:16-alpine
+    profiles: ['backup']
+    restart: unless-stopped
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      KEEP_DAYS: ${BACKUP_KEEP_DAYS:-14}
+    volumes:
+      - ./backups:/backups
+      - uploads:/uploads:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    entrypoint:
+      - sh
+      - -c
+      - |
+        while true; do
+          stamp=$$(date +%Y%m%d-%H%M%S)
+          pg_dump -h postgres -U sangamark -d sangamark --format=custom > /backups/sangamark-$$stamp.dump \
+            && tar -czf /backups/sangamark-$$stamp-images.tar.gz -C /uploads . \
+            && echo "backup $$stamp done"
+          find /backups -name 'sangamark-*' -mtime +$$KEEP_DAYS -delete
+          sleep 86400
+        done
+
   caddy:
     image: caddy:2-alpine
     restart: unless-stopped
@@ -48,6 +81,7 @@ services:
       - app
 
 volumes:
+  uploads:
   pgdata:
   caddy_data:
   caddy_config:

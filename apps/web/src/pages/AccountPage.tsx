@@ -69,6 +69,8 @@ export function AccountPage() {
         </div>
       </form>
 
+      <TwoStep enabled={!!user?.twoStep} onChange={(on) => user && setUser({ ...user, twoStep: on })} />
+
       <NotificationSettings />
 
       <div className="card">
@@ -166,6 +168,90 @@ function NotificationSettings() {
             ))}
           </tbody>
         </table>
+      )}
+    </div>
+  );
+}
+
+function TwoStep({ enabled, onChange }: { enabled: boolean; onChange: (on: boolean) => void }) {
+  const toast = useToast();
+  const [setup, setSetup] = useState<{ secret: string; qr: string } | null>(null);
+  const [code, setCode] = useState('');
+  const [password, setPassword] = useState('');
+
+  async function start() {
+    try {
+      const r = await api<{ secret: string; url: string }>('/api/auth/two-step/setup', { method: 'POST' });
+      const QR = await import('qrcode');
+      setSetup({ secret: r.secret, qr: await QR.toDataURL(r.url, { margin: 1, width: 180 }) });
+    } catch (err) {
+      toast.error(errorMessage(err));
+    }
+  }
+
+  async function enable(e: FormEvent) {
+    e.preventDefault();
+    try {
+      await api('/api/auth/two-step/enable', { method: 'POST', body: { code } });
+      setSetup(null);
+      setCode('');
+      onChange(true);
+      toast.info('Two-step sign-in is on');
+    } catch (err) {
+      toast.error(errorMessage(err));
+    }
+  }
+
+  async function disable(e: FormEvent) {
+    e.preventDefault();
+    try {
+      await api('/api/auth/two-step/disable', { method: 'POST', body: { password } });
+      setPassword('');
+      onChange(false);
+      toast.info('Two-step sign-in is off');
+    } catch (err) {
+      toast.error(errorMessage(err));
+    }
+  }
+
+  return (
+    <div className="card">
+      <h2>Two-step sign-in</h2>
+      {enabled ? (
+        <form className="form" onSubmit={disable}>
+          <p className="small">On. Signing in asks for a code from your authenticator app.</p>
+          <label>
+            Your password, to turn it off
+            <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} required autoComplete="current-password" />
+          </label>
+          <div className="form-actions">
+            <button className="btn danger-text">Turn off</button>
+          </div>
+        </form>
+      ) : setup ? (
+        <form className="form" onSubmit={enable}>
+          <p className="small">Scan this with an authenticator app (such as Google Authenticator, 1Password or Microsoft Authenticator), then enter the code it shows.</p>
+          <div className="two-step-setup">
+            <img src={setup.qr} alt="QR code for your authenticator app" width={180} height={180} />
+            <span className="muted small">
+              Or enter this key by hand:
+              <code className="secret">{setup.secret.match(/.{1,4}/g)?.join(' ')}</code>
+            </span>
+          </div>
+          <label>
+            6-digit code
+            <input inputMode="numeric" autoComplete="one-time-code" value={code} onChange={(e) => setCode(e.target.value)} required maxLength={7} />
+          </label>
+          <div className="form-actions">
+            <button type="button" className="btn" onClick={() => setSetup(null)}>Cancel</button>
+            <button className="btn primary">Turn on</button>
+          </div>
+        </form>
+      ) : (
+        <>
+          <p className="muted small">Ask for a code from your phone as well as your password when you sign in.</p>
+          <button className="btn" onClick={() => void start()}>Set up two-step sign-in</button>
+        </>
       )}
     </div>
   );

@@ -237,6 +237,24 @@ CREATE INDEX notifications_email_due ON notifications (created_at) WHERE emailed
 ALTER TABLE users ADD COLUMN notification_prefs jsonb NOT NULL DEFAULT '{}';
 `,
   },
+  {
+    id: '0006_hardening',
+    sql: `
+ALTER TABLE users ADD COLUMN totp_secret text;
+ALTER TABLE users ADD COLUMN totp_enabled_at timestamptz;
+
+CREATE TABLE attachments (
+  ${STD},
+  node_id     uuid NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+  storage_key text NOT NULL,
+  mime        text NOT NULL,
+  bytes       integer NOT NULL,
+  sha256      text NOT NULL
+);
+CREATE INDEX attachments_node_live ON attachments (node_id) WHERE deleted_at IS NULL;
+CREATE INDEX audit_log_failed_logins ON audit_log ((details->>'email'), created_at) WHERE action = 'auth.login_failed';
+`,
+  },
 ];
 
 export async function migrate(db: Db): Promise<void> {

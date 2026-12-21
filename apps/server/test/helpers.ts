@@ -34,6 +34,8 @@ export async function setupTestApp(opts: { listen?: boolean } = {}): Promise<{
     SESSION_SECRET: 'test-secret-test-secret-test-secret-123',
     PUBLIC_URL: 'http://localhost:3000',
     VERSION_QUIET_MS: '200',
+    UPLOAD_DIR: `/tmp/${name}-uploads`,
+    AUTH_RATE_LIMIT: '1000',
   });
   const db = createDb(config.databaseUrl);
   await migrate(db);

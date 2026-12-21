@@ -19,6 +19,15 @@ export interface Config {
   /** e.g. smtps://user:pass@smtp.example.com:465 — email is off when unset. */
   smtpUrl: string | null;
   smtpFrom: string;
+  /** Where uploaded images are kept. */
+  uploadDir: string;
+  maxUploadBytes: number;
+  /** Folder of backup files to list on the admin page (read-only mount), if any. */
+  backupDir: string | null;
+  /** Desktop apps older than this are asked to update. */
+  minDesktopVersion: string;
+  /** Sign-in attempts allowed per address per minute. */
+  authRateLimit: number;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -45,5 +54,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     versionMaxMs: Number(env.VERSION_MAX_MS ?? 30 * 60_000),
     smtpUrl: env.SMTP_URL || null,
     smtpFrom: env.SMTP_FROM ?? 'Sangamark <no-reply@localhost>',
+    uploadDir: env.UPLOAD_DIR ?? './data/uploads',
+    maxUploadBytes: Number(env.MAX_UPLOAD_MB ?? 20) * 1024 * 1024,
+    backupDir: env.BACKUP_DIR || null,
+    minDesktopVersion: env.MIN_DESKTOP_VERSION ?? '0.1.0',
+    authRateLimit: Number(env.AUTH_RATE_LIMIT ?? 10),
   };
 }

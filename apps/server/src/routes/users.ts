@@ -66,9 +66,11 @@ export async function userRoutes(app: FastifyInstance, { db, guards, collab, bus
                 role = coalesce($3, role),
                 disabled_at = CASE WHEN $4::boolean IS NULL THEN disabled_at
                                    WHEN $4 THEN coalesce(disabled_at, now()) ELSE NULL END,
+                totp_secret = CASE WHEN $6::boolean THEN NULL ELSE totp_secret END,
+                totp_enabled_at = CASE WHEN $6::boolean THEN NULL ELSE totp_enabled_at END,
                 updated_at = now(), updated_by = $5
           WHERE id = $1`,
-        [id, body.name ?? null, body.role ?? null, body.disabled ?? null, me.id],
+        [id, body.name ?? null, body.role ?? null, body.disabled ?? null, me.id, body.resetTwoStep ?? false],
       );
       if (body.disabled) await endAllSessions(c, id, me.id);
       await audit(c, { action: 'user.updated', actorId: me.id, targetType: 'user', targetId: id, ip: req.ip, details: body });

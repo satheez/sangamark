@@ -1,6 +1,7 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { api } from '../lib/api';
 import { Link, NavLink, Outlet, useMatch, useNavigate } from 'react-router-dom';
-import { CloudOff, FilePlus, FileUp, FolderPlus, LogOut, Plus, Trash2, UserCog, Users } from 'lucide-react';
+import { CloudOff, FilePlus, FileUp, FolderPlus, LogOut, Plus, Server, Trash2, UserCog, Users } from 'lucide-react';
 import { isDesktop } from '../lib/platform';
 import { errorMessage } from '../lib/api';
 import { useAuth } from '../lib/auth';
@@ -26,6 +27,24 @@ export function WorkspaceLayout() {
 
 function Shell() {
   const { user, signOut, offline } = useAuth();
+  const [outdated, setOutdated] = useState(false);
+  useEffect(() => {
+    if (!isDesktop || offline) return;
+    // The server can ask for a newer desktop app after an upgrade.
+    (async () => {
+      try {
+        const { minDesktop } = await api<{ minDesktop: string }>('/api/version');
+        const { getVersion } = await import('@tauri-apps/api/app');
+        const mine = (await getVersion()).split('.').map(Number);
+        const need = minDesktop.split('.').map(Number);
+        for (let i = 0; i < 3; i++) {
+          if ((mine[i] ?? 0) !== (need[i] ?? 0)) return setOutdated((mine[i] ?? 0) < (need[i] ?? 0));
+        }
+      } catch {
+        /* not critical */
+      }
+    })();
+  }, [offline]);
   const ws = useWorkspace();
   const toast = useToast();
   const navigate = useNavigate();
@@ -145,9 +164,14 @@ function Shell() {
             <Trash2 size={16} /> Trash
           </NavLink>
           {user?.role === 'admin' && (
-            <NavLink to="/members">
-              <Users size={16} /> Members
-            </NavLink>
+            <>
+              <NavLink to="/members">
+                <Users size={16} /> Members
+              </NavLink>
+              <NavLink to="/server">
+                <Server size={16} /> Server
+              </NavLink>
+            </>
           )}
         </nav>
         <button
@@ -169,6 +193,9 @@ function Shell() {
         ])}
       </aside>
       <main className="main">
+        {outdated && (
+          <div className="banner">This app is older than your team's server supports. Download the latest version from your admin or the releases page.</div>
+        )}
         {offline && (
           <div className="banner">
             <CloudOff size={15} /> You are offline. Changes are saved on this computer and sent when the server is reachable again.

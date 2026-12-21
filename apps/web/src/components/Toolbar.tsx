@@ -1,4 +1,6 @@
-import type { ReactNode } from 'react';
+import { useRef, type ReactNode } from 'react';
+import { uploadImage } from '../lib/images';
+import { useMenu } from './Menu';
 import { useEditorState, type Editor } from '@tiptap/react';
 import {
   Bold,
@@ -71,7 +73,9 @@ export function promptLink(editor: Editor) {
 
 const Sep = () => <span className="tb-sep" aria-hidden="true" />;
 
-export function Toolbar({ editor }: { editor: Editor }) {
+export function Toolbar({ editor, docId }: { editor: Editor; docId?: string }) {
+  const imageMenu = useMenu();
+  const fileInput = useRef<HTMLInputElement>(null);
   const s = useEditorState({
     editor,
     selector: ({ editor: e }) => ({
@@ -170,9 +174,33 @@ export function Toolbar({ editor }: { editor: Editor }) {
       <Btn label="Insert table" onClick={() => chain().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()}>
         <TableIcon size={17} />
       </Btn>
-      <Btn label="Insert image" onClick={addImage}>
+      <Btn
+        label="Insert image"
+        onClick={() => {
+          const el = document.querySelector('[aria-label="Insert image"]') as HTMLElement | null;
+          const r = el?.getBoundingClientRect();
+          imageMenu.openAt(r?.left ?? 0, (r?.bottom ?? 0) + 4);
+        }}
+      >
         <ImageIcon size={17} />
       </Btn>
+      {imageMenu.render([
+        ...(docId ? [{ label: 'Upload from computer', onSelect: () => fileInput.current?.click() }] : []),
+        { label: 'By address (URL)', onSelect: addImage },
+      ])}
+      <input
+        ref={fileInput}
+        type="file"
+        accept="image/png,image/jpeg,image/gif,image/webp"
+        hidden
+        onChange={async (e) => {
+          const file = e.target.files?.[0];
+          e.target.value = '';
+          if (!file || !docId) return;
+          const src = await uploadImage(docId, file);
+          if (src) chain().setImage({ src }).run();
+        }}
+      />
       <Btn label="Divider line" onClick={() => chain().setHorizontalRule().run()}>
         <Minus size={17} />
       </Btn>

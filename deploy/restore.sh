@@ -13,5 +13,9 @@ read -r answer
 
 docker compose stop app
 docker compose exec -T postgres pg_restore -U sangamark -d sangamark --clean --if-exists --no-owner < "$1"
+images="${1%.dump}-images.tar.gz"
+if [ -f "$images" ]; then
+  docker compose run --rm -T --no-deps --entrypoint sh app -c 'rm -rf /data/uploads/* && tar -xzf - -C /data/uploads' < "$images"
+fi
 docker compose start app
 echo "Restored from $1"

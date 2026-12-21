@@ -9,6 +9,7 @@ import { MembersPage } from './pages/MembersPage';
 import { SetupPage } from './pages/SetupPage';
 import { ServerPage } from './pages/ServerPage';
 import { UnsyncedPage } from './pages/UnsyncedPage';
+import { AdminPage } from './pages/AdminPage';
 import { isDesktop } from './lib/platform';
 import { TrashPage } from './pages/TrashPage';
 import { WorkspaceLayout } from './pages/WorkspaceLayout';
@@ -55,6 +56,7 @@ export function App() {
           <Route path="account" element={<AccountPage />} />
           {isDesktop && <Route path="unsynced" element={<UnsyncedPage />} />}
           {user?.role === 'admin' && <Route path="members" element={<MembersPage />} />}
+          {user?.role === 'admin' && <Route path="server" element={<AdminPage />} />}
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
       </Routes>

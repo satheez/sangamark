@@ -15,7 +15,9 @@ import {
 } from '../auth.js';
 import { audit } from '../audit.js';
 import { one, tx } from '../db.js';
-import { badRequest, conflict, unauthorized } from '../errors.js';
+import { badRequest, conflict, HttpError, unauthorized } from '../errors.js';
+import { newTotpSecret, otpauthUrl, verifyTotp } from '../totp.js';
+import { z } from 'zod';
 import { newId } from '../ids.js';
 import { USER_SELECT, toUser, type UserRow } from '../rows.js';
 import type { RouteDeps } from './types.js';
@@ -48,7 +50,7 @@ export async function authRoutes(app: FastifyInstance, { db, config, guards, col
     return body;
   }
 
-  const authLimit = { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } };
+  const authLimit = { config: { rateLimit: { max: config.authRateLimit, timeWindow: '1 minute' } } };
 
   /* First-run setup: creates the first admin while the server has no users. */
   app.get('/api/setup', async () => {
@@ -78,12 +80,29 @@ export async function authRoutes(app: FastifyInstance, { db, config, guards, col
 
   app.post('/api/auth/login', authLimit, async (req, reply) => {
     const body = LoginBody.parse(req.body);
-    const user = await one<{ id: string; password_hash: string; disabled_at: Date | null }>(
+    // Five wrong tries for an email locks it for 15 minutes.
+    const recent = await one<{ n: string }>(
       db,
-      `SELECT id, password_hash, disabled_at FROM users WHERE lower(email) = $1 AND deleted_at IS NULL`,
+      `SELECT count(*) AS n FROM audit_log
+        WHERE action = 'auth.login_failed' AND details->>'email' = $1 AND created_at > now() - interval '15 minutes'`,
+      [body.email],
+    );
+    if (Number(recent?.n ?? 0) >= 5) {
+      throw new HttpError(429, 'locked', 'Too many failed sign-ins for this email. Try again in 15 minutes.');
+    }
+    const user = await one<{ id: string; password_hash: string; disabled_at: Date | null; totp_secret: string | null; totp_enabled_at: Date | null }>(
+      db,
+      `SELECT id, password_hash, disabled_at, totp_secret, totp_enabled_at FROM users WHERE lower(email) = $1 AND deleted_at IS NULL`,
       [body.email],
     );
     const ok = await verifyPassword(user?.password_hash ?? (await getDummyHash()), body.password);
+    if (user && ok && !user.disabled_at && user.totp_enabled_at && user.totp_secret) {
+      if (!body.code) throw new HttpError(401, 'code_required', 'Enter the 6-digit code from your authenticator app');
+      if (!verifyTotp(user.totp_secret, body.code)) {
+        await audit(db, { action: 'auth.login_failed', actorId: user.id, ip: req.ip, details: { email: body.email, reason: 'wrong_code' } });
+        throw new HttpError(401, 'wrong_code', 'That code is not right. Check the time on your phone and try again.');
+      }
+    }
     if (!user || !ok || user.disabled_at) {
       await audit(db, {
         action: 'auth.login_failed',
@@ -164,6 +183,35 @@ export async function authRoutes(app: FastifyInstance, { db, config, guards, col
     }
     const row = await one<UserRow>(db, `${USER_SELECT} WHERE u.id = $1`, [me.id]);
     return toUser(row!);
+  });
+
+  /* Two-step sign-in with an authenticator app. */
+  app.post('/api/auth/two-step/setup', { preHandler: guards.requireUser }, async (req) => {
+    const me = currentUser(req);
+    const secret = newTotpSecret();
+    await db.query(`UPDATE users SET totp_secret = $2, totp_enabled_at = NULL WHERE id = $1`, [me.id, secret]);
+    const issuer = new URL(config.publicUrl).hostname === 'localhost' ? 'Sangamark' : `Sangamark (${new URL(config.publicUrl).hostname})`;
+    return { secret, url: otpauthUrl(secret, me.email, issuer) };
+  });
+
+  app.post('/api/auth/two-step/enable', { preHandler: guards.requireUser }, async (req) => {
+    const me = currentUser(req);
+    const { code } = z.object({ code: z.string().max(10) }).parse(req.body);
+    const row = await one<{ totp_secret: string | null }>(db, `SELECT totp_secret FROM users WHERE id = $1`, [me.id]);
+    if (!row?.totp_secret || !verifyTotp(row.totp_secret, code)) throw badRequest('That code is not right', 'wrong_code');
+    await db.query(`UPDATE users SET totp_enabled_at = now(), updated_at = now(), updated_by = $1 WHERE id = $1`, [me.id]);
+    await audit(db, { action: 'user.two_step_on', actorId: me.id, targetType: 'user', targetId: me.id, ip: req.ip });
+    return { ok: true };
+  });
+
+  app.post('/api/auth/two-step/disable', { preHandler: guards.requireUser }, async (req) => {
+    const me = currentUser(req);
+    const { password } = z.object({ password: z.string().max(200) }).parse(req.body);
+    const row = await one<{ password_hash: string }>(db, `SELECT password_hash FROM users WHERE id = $1`, [me.id]);
+    if (!row || !(await verifyPassword(row.password_hash, password))) throw badRequest('Your password is incorrect', 'wrong_password');
+    await db.query(`UPDATE users SET totp_secret = NULL, totp_enabled_at = NULL, updated_at = now(), updated_by = $1 WHERE id = $1`, [me.id]);
+    await audit(db, { action: 'user.two_step_off', actorId: me.id, targetType: 'user', targetId: me.id, ip: req.ip });
+    return { ok: true };
   });
 
   app.post('/api/auth/logout-everywhere', { preHandler: guards.requireUser }, async (req, reply) => {

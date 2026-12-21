@@ -33,6 +33,7 @@
     "@tiptap/y-tiptap": "^3.3.3",
     "diff": "^9.0.0",
     "lucide-react": "^1.94.0",
+    "qrcode": "^1.5.4",
     "react": "^19.3.1",
     "react-arborist": "^5.3.0",
     "react-dom": "^19.3.1",
@@ -40,6 +41,7 @@
     "yjs": "^13.6.33"
   },
   "devDependencies": {
+    "@types/qrcode": "^1.5.6",
     "@types/react": "^19.1.0",
     "@types/react-dom": "^19.1.0",
     "@vitejs/plugin-react": "^6.3.1",

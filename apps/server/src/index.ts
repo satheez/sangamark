@@ -12,7 +12,7 @@ const app = await buildApp(config, db);
 
 const runPurge = async () => {
   try {
-    const removed = await purgeExpired(db, config.trashRetentionDays);
+    const removed = await purgeExpired(db, config.trashRetentionDays, config.uploadDir);
     app.log.info({ removed }, 'purged expired items');
   } catch (err) {
     app.log.error(err, 'purge failed');

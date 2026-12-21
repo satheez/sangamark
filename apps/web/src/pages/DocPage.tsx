@@ -322,6 +322,7 @@ function DocView({ id }: { id: string }) {
         />
       ) : ready ? (
         <DocEditor
+          docId={id}
           ydoc={session.ydoc}
           editable={canEdit}
           provider={session.provider}

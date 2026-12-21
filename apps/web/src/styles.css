@@ -535,6 +535,14 @@ input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: -1
 .badge.warn { background: var(--warn-bg); color: var(--warn-text); }
 .add-member { margin-bottom: 8px; }
 .groups { margin-top: 40px; }
+.stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 12px; margin-top: 16px; }
+.stat { display: flex; flex-direction: column; gap: 2px; padding: 14px 16px; border: 1px solid var(--border); border-radius: 12px; }
+.stat strong { font-size: 22px; font-weight: 600; }
+.section-h { margin-top: 32px; }
+.table.audit td { vertical-align: top; }
+.two-step-setup { display: flex; gap: 16px; align-items: center; }
+.two-step-setup img { border-radius: 8px; background: #fff; }
+.secret { display: block; margin-top: 6px; font-size: 14px; letter-spacing: 0.05em; color: var(--text); }
 .groups h2 { font-size: 18px; margin: 0 0 4px; }
 .member-picker { border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; max-height: 260px; overflow: auto; margin: 0; }
 .member-picker legend { font-size: 13px; font-weight: 500; padding: 0 4px; }

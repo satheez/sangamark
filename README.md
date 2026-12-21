@@ -47,6 +47,12 @@ Each team runs its own server. Everyone signs in to it from the browser, and lat
 - **Markdown:** import `.md` files and download any document as `.md`.
 - **Trash:** a deleted folder goes to Trash with everything inside it. Items can be restored for 30 days and are then purged.
 - **Audit trail:** every row records who created it and who last changed it. Sign-ins, member changes and deletions also go to an audit log.
+- **Images:** upload images from the toolbar, or paste or drop them in. Only PNG, JPEG, GIF and WebP are accepted, checked by their contents. They are served from private addresses with strict headers.
+- **Security:**
+  - Optional two-step sign-in with an authenticator app. Admins can reset it for someone who lost their phone.
+  - An email is locked for 15 minutes after 5 wrong passwords.
+  - Rate limits apply to sign-in and to the whole API.
+- **Server page for admins:** shows members, documents, open editors, database and image storage, email status, recent backups, and a searchable audit log.
 - **Light and dark mode.**
 
 ## Run it on a server
@@ -67,9 +73,12 @@ To try it on your own computer, set `DOMAIN=localhost` and open https://localhos
 ### Backups
 
 ```sh
-./backup.sh                                    # writes backups/sangamark-<date>.dump
+./backup.sh                                    # database + images into backups/
 ./restore.sh backups/sangamark-<date>.dump     # replaces all data with that backup
+docker compose --profile backup up -d          # optional: nightly backups, kept for 14 days (BACKUP_KEEP_DAYS)
 ```
+
+The admin Server page lists the backups in `deploy/backups`. Copy them off the server regularly.
 
 ### Upgrades
 
@@ -134,4 +143,4 @@ deploy/       Docker Compose, Caddy, backup and restore scripts
 4. ~~Version history, changelog and restore~~
 5. ~~Comments and notifications~~
 6. ~~Mac and Windows apps with offline sync~~
-7. Hardening, backups and upgrades
+7. ~~Hardening, backups and upgrades~~

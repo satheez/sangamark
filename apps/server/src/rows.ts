@@ -3,7 +3,7 @@ import { roleName } from './access.js';
 
 /** SQL that selects a user with the names of who created and last updated it. */
 export const USER_SELECT = `
-  SELECT u.id, u.email, u.name, u.role, u.avatar_url, u.disabled_at, u.last_login_at,
+  SELECT u.id, u.email, u.name, u.role, u.avatar_url, u.disabled_at, u.last_login_at, u.totp_enabled_at,
          u.created_at, u.created_by, cb.name AS created_by_name,
          u.updated_at, u.updated_by, ub.name AS updated_by_name
     FROM users u
@@ -18,6 +18,7 @@ export interface UserRow {
   avatar_url: string | null;
   disabled_at: Date | null;
   last_login_at: Date | null;
+  totp_enabled_at: Date | null;
   created_at: Date;
   created_by: string | null;
   created_by_name: string | null;
@@ -39,6 +40,7 @@ export function toUser(r: UserRow): User {
     role: r.role,
     avatarUrl: r.avatar_url,
     disabled: r.disabled_at !== null,
+    twoStep: r.totp_enabled_at !== null,
     lastLoginAt: iso(r.last_login_at),
     createdAt: r.created_at.toISOString(),
     createdBy: ref(r.created_by, r.created_by_name),

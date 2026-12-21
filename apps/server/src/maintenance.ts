@@ -1,3 +1,5 @@
+import { readdir, rm, stat } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
 import type { Db } from './db.js';
 
 /**
@@ -5,7 +7,7 @@ import type { Db } from './db.js';
  * period, plus expired sign-ins. Users are never purged, so their names stay
  * on everything they created or edited.
  */
-export async function purgeExpired(db: Db, retentionDays: number): Promise<Record<string, number>> {
+export async function purgeExpired(db: Db, retentionDays: number, uploadDir?: string): Promise<Record<string, number>> {
   const days = [retentionDays];
   const nodes = await db.query(
     `DELETE FROM nodes WHERE deleted_at < now() - make_interval(days => $1)`,
@@ -50,7 +52,24 @@ export async function purgeExpired(db: Db, retentionDays: number): Promise<Recor
     `DELETE FROM doc_updates WHERE deleted_at < now() - make_interval(days => $1)`,
     days,
   );
+  // Image files whose record is gone (their document was deleted for good), older than a day.
+  let files = 0;
+  if (uploadDir) {
+    const dir = resolve(uploadDir);
+    const names = await readdir(dir).catch(() => [] as string[]);
+    const known = new Set((await db.query<{ id: string }>(`SELECT id FROM attachments`)).rows.map((r) => r.id));
+    for (const name of names) {
+      if (known.has(name)) continue;
+      const s = await stat(join(dir, name)).catch(() => null);
+      if (s && Date.now() - s.mtimeMs > 86_400_000) {
+        await rm(join(dir, name)).catch(() => {});
+        files++;
+      }
+    }
+  }
+  await db.query(`DELETE FROM attachments WHERE deleted_at < now() - make_interval(days => $1)`, days);
   return {
+    files,
     versions: versions.rowCount ?? 0,
     docUpdates: docUpdates.rowCount ?? 0,
     nodes: nodes.rowCount ?? 0,

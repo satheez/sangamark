@@ -4,6 +4,7 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import cookie from '@fastify/cookie';
 import cors from '@fastify/cors';
 import rateLimit from '@fastify/rate-limit';
+import multipart from '@fastify/multipart';
 import fastifyStatic from '@fastify/static';
 import { ZodError } from 'zod';
 import { makeGuards } from './auth.js';
@@ -15,6 +16,8 @@ import { historyRoutes } from './routes/history.js';
 import { commentRoutes } from './routes/comments.js';
 import { notificationRoutes } from './routes/notifications.js';
 import { syncRoutes } from './routes/sync.js';
+import { fileRoutes } from './routes/files.js';
+import { adminRoutes } from './routes/admin.js';
 import { createNotifier, type Notifier } from './notify.js';
 
 declare module 'fastify' {
@@ -58,11 +61,18 @@ export async function buildApp(config: Config, db: Db, opts: { logger?: boolean 
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
     credentials: false,
   });
-  await app.register(rateLimit, { global: false });
+  // A generous ceiling per address for the whole API; sign-in routes have tighter limits.
+  await app.register(rateLimit, {
+    global: true,
+    max: 1200,
+    timeWindow: '1 minute',
+    allowList: (req) => !req.url.startsWith('/api/'),
+  });
+  await app.register(multipart);
 
   const headers = securityHeaders(config.publicUrl);
   app.addHook('onSend', async (_req, reply, payload) => {
-    for (const [k, v] of Object.entries(headers)) reply.header(k, v);
+    for (const [k, v] of Object.entries(headers)) if (!reply.hasHeader(k)) reply.header(k, v);
     return payload;
   });
 
@@ -115,6 +125,8 @@ export async function buildApp(config: Config, db: Db, opts: { logger?: boolean 
     await commentRoutes(api, deps);
     await notificationRoutes(api, deps);
     await syncRoutes(api, deps);
+    await fileRoutes(api, deps);
+    await adminRoutes(api, deps);
     await docRoutes(api, deps);
   });
 

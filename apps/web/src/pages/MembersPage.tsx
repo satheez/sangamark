@@ -37,6 +37,15 @@ export function MembersPage() {
 
   const [removing, setRemoving] = useState<User | null>(null);
 
+  async function updateRaw(u: User, body: object) {
+    try {
+      await api(`/api/users/${u.id}`, { method: 'PATCH', body });
+      await load();
+    } catch (err) {
+      toast.error(errorMessage(err));
+    }
+  }
+
   return (
     <div className="content-page">
       <div className="page-head">
@@ -72,6 +81,7 @@ export function MembersPage() {
                       <strong>{u.name}</strong>
                       {u.id === me?.id && <span className="badge">You</span>}
                       {u.disabled && <span className="badge warn">Disabled</span>}
+                      {u.twoStep && <span className="badge">Two-step</span>}
                       <br />
                       <span className="muted small">{u.email}</span>
                     </span>
@@ -97,6 +107,15 @@ export function MembersPage() {
                 <td className="actions">
                   {u.id !== me?.id && (
                     <>
+                      {u.twoStep && (
+                        <button
+                          className="btn small"
+                          title="For someone who lost their phone"
+                          onClick={() => confirm(`Turn off two-step sign-in for ${u.name}?`) && void updateRaw(u, { resetTwoStep: true })}
+                        >
+                          Reset two-step
+                        </button>
+                      )}
                       <button className="btn small" onClick={() => void update(u, { disabled: !u.disabled })}>
                         {u.disabled ? 'Enable' : 'Disable'}
                       </button>

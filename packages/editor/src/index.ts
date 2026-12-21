@@ -15,7 +15,16 @@ export const DOC_FIELD = 'default';
  * The document model: every node and mark a document can hold.
  * The web editor adds its own UI extensions (collaboration, placeholder) on top.
  */
-export function contentExtensions(): AnyExtension[] {
+export function contentExtensions(opts: { imageBase?: string } = {}): AnyExtension[] {
+  // Uploaded images are stored as /files/... and shown from the team server (the desktop apps load from elsewhere).
+  const ImageWithBase = opts.imageBase
+    ? Image.extend({
+        renderHTML({ HTMLAttributes }) {
+          const src = String(HTMLAttributes.src ?? '');
+          return ['img', { ...HTMLAttributes, src: src.startsWith('/files/') ? `${opts.imageBase}${src}` : src }];
+        },
+      })
+    : Image;
   return [
     StarterKit.configure({
       undoRedo: false, // Yjs keeps the undo history
@@ -24,7 +33,7 @@ export function contentExtensions(): AnyExtension[] {
     TaskList,
     TaskItem.configure({ nested: true }),
     TableKit.configure({ table: { resizable: true } }),
-    Image,
+    ImageWithBase,
   ];
 }
 
