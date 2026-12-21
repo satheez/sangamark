@@ -3,6 +3,7 @@ import { Tree, type NodeApi, type NodeRendererProps, type TreeApi } from 'react-
 import { ChevronRight, FilePlus, FileText, Folder, FolderOpen, FolderPlus, MoreHorizontal, Pencil, Trash2 } from 'lucide-react';
 import type { TreeItem } from '@sangamark/shared';
 import { errorMessage } from '../lib/api';
+import { useAuth } from '../lib/auth';
 import { useWorkspace } from '../lib/workspace';
 import { useMenu } from './Menu';
 
@@ -171,7 +172,10 @@ function TreeNodeRow({
   onDelete: (node: NodeApi<TreeItem>) => void;
 }) {
   const menu = useMenu();
+  const { presence } = useWorkspace();
+  const { user } = useAuth();
   const isFolder = node.data.type === 'folder';
+  const others = (presence[node.id] ?? []).filter((u) => u.id !== user?.id);
   const Icon = isFolder ? (node.isOpen ? FolderOpen : Folder) : FileText;
 
   return (
@@ -218,6 +222,13 @@ function TreeNodeRow({
         />
       ) : (
         <span className="tree-title">{node.data.title}</span>
+      )}
+      {others.length > 0 && !node.isEditing && (
+        <span className="tree-presence" title={`Open now: ${others.map((u) => u.name).join(', ')}`}>
+          {others.slice(0, 3).map((u) => (
+            <span key={u.id} className="tree-presence-dot" style={{ background: u.color }} />
+          ))}
+        </span>
       )}
       {!node.isEditing && (
         <button

@@ -75,7 +75,7 @@ export function MembersPage() {
               <tr key={u.id} className={u.disabled ? 'dim' : ''}>
                 <td>
                   <span className="cell-person">
-                    <Avatar name={u.name} size={28} />
+                    <Avatar name={u.name} seed={u.id} size={28} />
                     <span>
                       <strong>{u.name}</strong>
                       {u.id === me?.id && <span className="badge">You</span>}

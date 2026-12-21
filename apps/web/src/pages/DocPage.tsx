@@ -1,20 +1,30 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
-import { CloudAlert, CloudCheck, Download, FileText, LoaderCircle, Trash2 } from 'lucide-react';
+import { CloudAlert, CloudCheck, CloudOff, Download, FileText, LoaderCircle, Trash2 } from 'lucide-react';
 import type { Editor } from '@tiptap/react';
+import { HocuspocusProvider, WebSocketStatus } from '@hocuspocus/provider';
 import * as Y from 'yjs';
-import type { DocContent } from '@sangamark/shared';
-import { api, errorMessage } from '../lib/api';
+import { userColor } from '@sangamark/shared';
+import { errorMessage, getAccessToken } from '../lib/api';
 import { useAuth } from '../lib/auth';
-import { base64ToBytes } from '../lib/base64';
 import { timeAgo } from '../lib/time';
 import { breadcrumbs, useWorkspace } from '../lib/workspace';
-import { DocEditor, type SaveState } from '../components/DocEditor';
+import { DocEditor } from '../components/DocEditor';
+import { PresenceBar } from '../components/PresenceBar';
 import { useToast } from '../components/Toast';
 
-interface Loaded {
-  id: string;
+const collabUrl = () => `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/collab`;
+
+interface Session {
   ydoc: Y.Doc;
+  provider: HocuspocusProvider;
+}
+
+interface SyncStatus {
+  connection: WebSocketStatus;
+  synced: boolean;
+  unsynced: number;
+  failed: string | null;
 }
 
 export function DocPage() {
@@ -29,56 +39,69 @@ function DocView({ id }: { id: string }) {
   const ws = useWorkspace();
   const { user } = useAuth();
   const toast = useToast();
-  const [loaded, setLoaded] = useState<Loaded | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [saveState, setSaveState] = useState<{ state: SaveState; detail?: string }>({ state: 'saved' });
+  const [session, setSession] = useState<Session | null>(null);
+  const [status, setStatus] = useState<SyncStatus>({
+    connection: WebSocketStatus.Connecting,
+    synced: false,
+    unsynced: 0,
+    failed: null,
+  });
   const [editor, setEditor] = useState<Editor | null>(null);
   const navState = location.state as { importMarkdown?: string; focusTitle?: boolean } | null;
   const [importMarkdown] = useState(() => navState?.importMarkdown ?? null);
 
+  // One live connection per open document.
   useEffect(() => {
-    let cancelled = false;
-    setLoaded(null);
-    setError(null);
-    setSaveState({ state: 'saved' });
-    (async () => {
-      try {
-        const content = await api<DocContent>(`/api/docs/${id}`);
-        if (cancelled) return;
-        const ydoc = new Y.Doc();
-        if (content.state) Y.applyUpdate(ydoc, base64ToBytes(content.state));
-        setLoaded({ id, ydoc });
-      } catch (err) {
-        if (!cancelled) setError(errorMessage(err));
-      }
-    })();
+    const ydoc = new Y.Doc();
+    const provider = new HocuspocusProvider({
+      url: collabUrl(),
+      name: id,
+      document: ydoc,
+      token: getAccessToken,
+    });
+    const update = (patch: Partial<SyncStatus>) => setStatus((s) => ({ ...s, ...patch }));
+    provider.on('status', ({ status: connection }: { status: WebSocketStatus }) => update({ connection }));
+    provider.on('synced', ({ state }: { state: boolean }) => state && update({ synced: true }));
+    provider.on('unsyncedChanges', ({ number }: { number: number }) => update({ unsynced: number }));
+    provider.on('authenticationFailed', ({ reason }: { reason: string }) => update({ failed: reason || 'denied' }));
+    setSession({ ydoc, provider });
     return () => {
-      cancelled = true;
+      provider.destroy();
+      ydoc.destroy();
     };
   }, [id]);
 
-  useEffect(() => () => loaded?.ydoc.destroy(), [loaded]);
-
   const node = ws.byId.get(id);
-  const onSaveState = useCallback((state: SaveState, detail?: string) => setSaveState({ state, detail }), []);
-  const onSaved = useCallback(
-    (updatedAt: string | null) => {
-      if (updatedAt && user) ws.patchLocal(id, { updatedAt, updatedBy: { id: user.id, name: user.name } });
-    },
-    [id, user, ws.patchLocal],
+  const clearImport = useCallback(
+    () => navigate(location.pathname, { replace: true, state: null }),
+    [navigate, location.pathname],
   );
-  const clearImport = useCallback(() => navigate(location.pathname, { replace: true, state: null }), [navigate, location.pathname]);
 
-  if (error) {
+  // The document left the tree (moved to Trash by someone) while open.
+  const wasInTree = useRef(false);
+  if (node) wasInTree.current = true;
+  const removedWhileOpen = wasInTree.current && !node && !ws.loading;
+
+  if (status.failed || removedWhileOpen) {
+    const gone = removedWhileOpen || /not_found|permission/i.test(status.failed ?? '');
     return (
       <div className="empty-state">
         <FileText size={40} strokeWidth={1.4} />
-        <h2>This document can't be opened</h2>
-        <p className="muted">{error}</p>
-        <Link className="btn" to="/">Go to home</Link>
+        <h2>{gone ? 'This document is no longer here' : "This document can't be opened"}</h2>
+        <p className="muted">
+          {gone
+            ? 'It may have been moved to Trash. Ask the owner, or look in Trash to restore it.'
+            : 'Your sign-in may have ended. Reload the page and try again.'}
+        </p>
+        <div className="row-gap">
+          <Link className="btn" to="/">Go to home</Link>
+          {gone && <Link className="btn" to="/trash">Open Trash</Link>}
+        </div>
       </div>
     );
   }
+
+  const ready = session && status.synced && user;
 
   return (
     <div className="doc-page">
@@ -99,12 +122,13 @@ function DocView({ id }: { id: string }) {
           )}
         </div>
         <div className="doc-header-side">
-          <SaveIndicator state={saveState.state} detail={saveState.detail} />
+          <SaveIndicator status={status} />
           {node?.updatedBy && (
             <span className="muted small edited-by" title={new Date(node.updatedAt).toLocaleString()}>
               Edited by {node.updatedBy.id === user?.id ? 'you' : node.updatedBy.name} {timeAgo(node.updatedAt)}
             </span>
           )}
+          {session && user && <PresenceBar provider={session.provider} selfId={user.id} />}
           <button
             className="icon-btn"
             title="Download as Markdown (.md)"
@@ -133,15 +157,13 @@ function DocView({ id }: { id: string }) {
           </button>
         </div>
       </header>
-      {loaded?.id === id ? (
+      {ready ? (
         <DocEditor
-          key={id}
-          docId={id}
-          ydoc={loaded.ydoc}
+          ydoc={session.ydoc}
+          provider={session.provider}
+          user={{ name: user.name, color: userColor(user.id) }}
           initialMarkdown={importMarkdown}
           onInitialMarkdownUsed={clearImport}
-          onSaveState={onSaveState}
-          onSaved={onSaved}
           onEditor={setEditor}
         />
       ) : (
@@ -161,7 +183,7 @@ function TitleInput({ id, title, autoFocus }: { id: string; title: string; autoF
   const ref = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    // Someone renamed it from the sidebar.
+    // Someone renamed it elsewhere.
     if (document.activeElement !== ref.current) {
       setValue(title);
       saved.current = title;
@@ -211,18 +233,32 @@ function TitleInput({ id, title, autoFocus }: { id: string; title: string; autoF
   );
 }
 
-function SaveIndicator({ state, detail }: { state: SaveState; detail?: string }) {
-  if (state === 'error') {
+function SaveIndicator({ status }: { status: SyncStatus }) {
+  if (!status.synced) {
     return (
-      <span className="save-state error" title={detail}>
-        <CloudAlert size={16} /> Not saved, retrying
+      <span className="save-state">
+        <LoaderCircle size={16} className="spin" /> Opening…
       </span>
     );
   }
-  if (state === 'saving' || state === 'unsaved') {
+  if (status.connection === WebSocketStatus.Disconnected) {
+    return (
+      <span className="save-state error" title="Your changes are kept on this page and sent when the connection returns.">
+        <CloudOff size={16} /> Offline, reconnecting…
+      </span>
+    );
+  }
+  if (status.unsynced > 0) {
     return (
       <span className="save-state">
         <LoaderCircle size={16} className="spin" /> Saving…
+      </span>
+    );
+  }
+  if (status.connection !== WebSocketStatus.Connected) {
+    return (
+      <span className="save-state error">
+        <CloudAlert size={16} /> Reconnecting…
       </span>
     );
   }

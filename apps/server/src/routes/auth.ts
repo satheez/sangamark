@@ -20,7 +20,7 @@ import { newId } from '../ids.js';
 import { USER_SELECT, toUser, type UserRow } from '../rows.js';
 import type { RouteDeps } from './types.js';
 
-export async function authRoutes(app: FastifyInstance, { db, config, guards }: RouteDeps) {
+export async function authRoutes(app: FastifyInstance, { db, config, guards, collab }: RouteDeps) {
   const secureCookie = config.publicUrl.startsWith('https://');
   const isDesktop = (req: FastifyRequest) => req.headers['x-sangamark-client'] === 'desktop';
   const platformOf = (req: FastifyRequest) =>
@@ -169,6 +169,7 @@ export async function authRoutes(app: FastifyInstance, { db, config, guards }: R
   app.post('/api/auth/logout-everywhere', { preHandler: guards.requireUser }, async (req, reply) => {
     const me = currentUser(req);
     await endAllSessions(db, me.id, me.id);
+    collab.closeUser(me.id);
     reply.clearCookie(REFRESH_COOKIE, { path: '/api/auth' });
     return { ok: true };
   });

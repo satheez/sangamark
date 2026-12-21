@@ -197,6 +197,10 @@ input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: -1
 .main { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--surface); }
 .banner { padding: 8px 16px; background: var(--warn-bg); color: var(--warn-text); font-size: 13px; }
 
+.tree-presence { display: inline-flex; flex-shrink: 0; }
+.tree-presence-dot { width: 8px; height: 8px; border-radius: 50%; box-shadow: 0 0 0 2px var(--bg); }
+.tree-presence-dot + .tree-presence-dot { margin-left: -3px; }
+
 /* ---------- menus & toasts ---------- */
 .menu {
   position: fixed; z-index: 50; min-width: 220px; padding: 6px 0;
@@ -236,6 +240,14 @@ input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: -1
 .doc-header-side { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
 .save-state { display: inline-flex; align-items: center; gap: 6px; color: var(--text-2); font-size: 12.5px; }
 .save-state.error { color: var(--danger); }
+.presence { display: flex; align-items: center; padding: 0 4px; }
+.presence-avatar {
+  display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 50%;
+  color: #fff; font-size: 11px; font-weight: 600; margin-left: 6px; cursor: default;
+}
+.presence-avatar.idle { opacity: 0.55; }
+.presence-avatar.more { background: var(--surface-3); color: var(--text-2); box-shadow: 0 0 0 2px var(--surface); }
+.row-gap { display: flex; gap: 8px; justify-content: center; }
 .edited-by { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .spin { animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
@@ -306,6 +318,17 @@ input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: -1
 .doc-content .column-resize-handle { position: absolute; right: -2px; top: 0; bottom: 0; width: 4px; background: var(--accent); pointer-events: none; }
 .doc-content.resize-cursor { cursor: col-resize; }
 
+/* other people's cursors */
+.collaboration-carets__caret {
+  position: relative; margin: 0 -1px; border-left: 2px solid; border-right: 0;
+  word-break: normal; pointer-events: none;
+}
+.collaboration-carets__label {
+  position: absolute; top: -1.45em; left: -2px; padding: 1px 6px;
+  border-radius: 4px 4px 4px 0; color: #fff; font-size: 11.5px; font-weight: 600;
+  line-height: normal; white-space: nowrap; user-select: none; pointer-events: none;
+}
+
 /* ---------- content pages ---------- */
 .content-page { padding: 32px 40px; max-width: 1000px; width: 100%; overflow: auto; }
 .content-page.narrow { max-width: 560px; }
@@ -339,6 +362,14 @@ input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: -1
   :root { --sidebar-w: 220px; }
   .page { padding: 40px 28px; }
   .canvas { padding: 12px; }
-  .edited-by { display: none; }
+  .presence { display: flex; align-items: center; padding: 0 4px; }
+.presence-avatar {
+  display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 50%;
+  color: #fff; font-size: 11px; font-weight: 600; margin-left: 6px; cursor: default;
+}
+.presence-avatar.idle { opacity: 0.55; }
+.presence-avatar.more { background: var(--surface-3); color: var(--text-2); box-shadow: 0 0 0 2px var(--surface); }
+.row-gap { display: flex; gap: 8px; justify-content: center; }
+.edited-by { display: none; }
   .form-row { flex-direction: column; }
 }

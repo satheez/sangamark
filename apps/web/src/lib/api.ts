@@ -11,12 +11,30 @@ export class ApiFailure extends Error {
 }
 
 let accessToken: string | null = null;
+let accessTokenExpiresAt = 0;
 let onSignedOut: (() => void) | null = null;
 let refreshing: Promise<AuthResult | null> | null = null;
 
+function readExpiry(token: string | null): number {
+  if (!token) return 0;
+  try {
+    const payload = JSON.parse(atob(token.split('.')[1]!.replace(/-/g, '+').replace(/_/g, '/')));
+    return typeof payload.exp === 'number' ? payload.exp * 1000 : 0;
+  } catch {
+    return 0;
+  }
+}
+
 export const setAccessToken = (token: string | null) => {
   accessToken = token;
+  accessTokenExpiresAt = readExpiry(token);
 };
+
+/** A token with at least a minute left, refreshing it first if needed. */
+export async function getAccessToken(): Promise<string> {
+  if (!accessToken || accessTokenExpiresAt - Date.now() < 60_000) await refreshSession();
+  return accessToken ?? '';
+}
 export const setSignedOutHandler = (fn: () => void) => {
   onSignedOut = fn;
 };
@@ -28,7 +46,7 @@ export function refreshSession(): Promise<AuthResult | null> {
       const res = await fetch('/api/auth/refresh', { method: 'POST', credentials: 'same-origin' });
       if (res.status !== 200) return null;
       const body = (await res.json()) as AuthResult;
-      accessToken = body.accessToken;
+      setAccessToken(body.accessToken);
       return body;
     } catch {
       return null;

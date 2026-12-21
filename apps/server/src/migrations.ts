@@ -91,6 +91,18 @@ CREATE TABLE audit_log (
 CREATE INDEX audit_log_created ON audit_log (created_at DESC);
 `,
   },
+  {
+    id: '0002_doc_updates',
+    sql: `
+CREATE TABLE doc_updates (
+  ${STD},
+  node_id   uuid NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+  device_id uuid REFERENCES devices(id) ON DELETE SET NULL,
+  "update"  bytea NOT NULL
+);
+CREATE INDEX doc_updates_node_live ON doc_updates (node_id, created_at) WHERE deleted_at IS NULL;
+`,
+  },
 ];
 
 export async function migrate(db: Db): Promise<void> {

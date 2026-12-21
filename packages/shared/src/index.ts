@@ -60,10 +60,8 @@ export const MoveNodeBody = z.object({
 export type MoveNodeBody = z.infer<typeof MoveNodeBody>;
 
 export const SaveDocBody = z.object({
-  /** Base64 Yjs update; merged into the stored document. */
+  /** Base64 Yjs update; merged into the stored document (and into open editors). */
   update: z.string().max(20_000_000),
-  /** Markdown rendering of the document after this update. */
-  markdown: z.string().max(10_000_000),
 });
 export type SaveDocBody = z.infer<typeof SaveDocBody>;
 
@@ -119,6 +117,27 @@ export interface DocContent {
   state: string;
   stateUpdatedAt: string | null;
   stateUpdatedBy: UserRef | null;
+}
+
+export interface PresenceUser {
+  id: string;
+  name: string;
+  color: string;
+}
+
+/** Events streamed from GET /api/events. */
+export type WorkspaceEvent =
+  | { type: 'tree' }
+  | { type: 'node'; id: string; updatedAt: string; updatedBy: UserRef | null }
+  | { type: 'presence'; docId: string; users: PresenceUser[] };
+
+const USER_COLORS = ['#2f5bd3', '#0f8a6a', '#b4531a', '#8a3fbf', '#c2255c', '#2b7a9b', '#6b7a1e', '#a23b2a'];
+
+/** A stable colour per person, used for their avatar and their cursor. */
+export function userColor(seed: string): string {
+  let h = 0;
+  for (const ch of seed) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return USER_COLORS[h % USER_COLORS.length]!;
 }
 
 export interface ApiError {

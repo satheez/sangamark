@@ -47,8 +47,9 @@ async function positionAt(db: Queryable, parentId: string | null, index: number 
   return generateKeyBetween(siblings[i - 1]?.position ?? null, siblings[i]?.position ?? null);
 }
 
-export async function nodeRoutes(app: FastifyInstance, { db, guards }: RouteDeps) {
+export async function nodeRoutes(app: FastifyInstance, { db, guards, bus, collab }: RouteDeps) {
   const signedIn = { preHandler: guards.requireUser };
+  const treeChanged = () => bus.publish({ type: 'tree' });
 
   /** The whole live tree as a flat list; clients nest it by parentId and position. */
   app.get('/api/nodes', signedIn, async () => {
@@ -75,6 +76,7 @@ export async function nodeRoutes(app: FastifyInstance, { db, guards }: RouteDeps
         [id, body.parentId, body.type, body.title, position, me.id],
       );
     });
+    treeChanged();
     return toNode(await getLiveNode(db, id));
   });
 
@@ -87,6 +89,7 @@ export async function nodeRoutes(app: FastifyInstance, { db, guards }: RouteDeps
       [id, body.title, me.id],
     );
     if (res.rowCount === 0) throw notFound('This item no longer exists');
+    treeChanged();
     return toNode(await getLiveNode(db, id));
   });
 
@@ -117,6 +120,7 @@ export async function nodeRoutes(app: FastifyInstance, { db, guards }: RouteDeps
         [id, body.parentId, position, me.id],
       );
     });
+    treeChanged();
     return toNode(await getLiveNode(db, id));
   });
 
@@ -124,16 +128,17 @@ export async function nodeRoutes(app: FastifyInstance, { db, guards }: RouteDeps
   app.delete('/api/nodes/:id', signedIn, async (req) => {
     const me = currentUser(req);
     const { id } = IdParams.parse(req.params);
-    const count = await tx(db, async (c) => {
+    const removed = await tx(db, async (c) => {
       await lockTree(c);
       const node = await getLiveNode(c, id);
-      const res = await c.query(
+      const res = await c.query<{ id: string }>(
         `WITH RECURSIVE sub AS (
            SELECT id FROM nodes WHERE id = $1 AND deleted_at IS NULL
            UNION ALL
            SELECT n.id FROM nodes n JOIN sub ON n.parent_id = sub.id WHERE n.deleted_at IS NULL
          )
-         UPDATE nodes SET deleted_at = now(), deleted_by = $2 WHERE id IN (SELECT id FROM sub)`,
+         UPDATE nodes SET deleted_at = now(), deleted_by = $2 WHERE id IN (SELECT id FROM sub)
+         RETURNING id`,
         [id, me.id],
       );
       await audit(c, {
@@ -144,9 +149,11 @@ export async function nodeRoutes(app: FastifyInstance, { db, guards }: RouteDeps
         ip: req.ip,
         details: { title: node.title, items: res.rowCount },
       });
-      return res.rowCount ?? 0;
+      return res.rows.map((r) => r.id);
     });
-    return { ok: true, items: count };
+    collab.closeDocuments(removed); // open editors of trashed documents close
+    treeChanged();
+    return { ok: true, items: removed.length };
   });
 
   /** Items deleted on their own (not as part of a deleted folder), newest first. */
@@ -196,6 +203,7 @@ export async function nodeRoutes(app: FastifyInstance, { db, guards }: RouteDeps
       await c.query(`UPDATE nodes SET parent_id = $2, position = $3 WHERE id = $1`, [id, parentId, position]);
       await audit(c, { action: 'node.restored', actorId: me.id, targetType: node.type, targetId: id, ip: req.ip, details: { title: node.title } });
     });
+    treeChanged();
     return toNode(await getLiveNode(db, id));
   });
 

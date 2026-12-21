@@ -6,6 +6,9 @@ import rateLimit from '@fastify/rate-limit';
 import fastifyStatic from '@fastify/static';
 import { ZodError } from 'zod';
 import { makeGuards } from './auth.js';
+import { createCollab } from './collab.js';
+import { EventBus, Presence } from './events.js';
+import { eventRoutes } from './routes/events.js';
 import type { Config } from './config.js';
 import type { Db } from './db.js';
 import { HttpError } from './errors.js';
@@ -14,14 +17,17 @@ import { docRoutes } from './routes/docs.js';
 import { nodeRoutes } from './routes/nodes.js';
 import { userRoutes } from './routes/users.js';
 
-const SECURITY_HEADERS: Record<string, string> = {
-  'x-content-type-options': 'nosniff',
-  'referrer-policy': 'same-origin',
-  'x-frame-options': 'DENY',
-  'content-security-policy':
-    "default-src 'self'; img-src 'self' data: blob: https:; style-src 'self' 'unsafe-inline'; " +
-    "connect-src 'self'; font-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'self'",
-};
+function securityHeaders(publicUrl: string): Record<string, string> {
+  const wsOrigin = publicUrl.replace(/^http/, 'ws');
+  return {
+    'x-content-type-options': 'nosniff',
+    'referrer-policy': 'same-origin',
+    'x-frame-options': 'DENY',
+    'content-security-policy':
+      "default-src 'self'; img-src 'self' data: blob: https:; style-src 'self' 'unsafe-inline'; " +
+      `connect-src 'self' ${wsOrigin}; font-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'self'`,
+  };
+}
 
 export async function buildApp(config: Config, db: Db, opts: { logger?: boolean } = {}): Promise<FastifyInstance> {
   const app = Fastify({
@@ -33,8 +39,9 @@ export async function buildApp(config: Config, db: Db, opts: { logger?: boolean 
   await app.register(cookie);
   await app.register(rateLimit, { global: false });
 
+  const headers = securityHeaders(config.publicUrl);
   app.addHook('onSend', async (_req, reply, payload) => {
-    for (const [k, v] of Object.entries(SECURITY_HEADERS)) reply.header(k, v);
+    for (const [k, v] of Object.entries(headers)) reply.header(k, v);
     return payload;
   });
 
@@ -64,8 +71,19 @@ export async function buildApp(config: Config, db: Db, opts: { logger?: boolean 
     return { ok: true };
   });
 
-  const deps = { db, config, guards: makeGuards(config, db) };
+  const bus = new EventBus();
+  const presence = new Presence(bus);
+  const collab = createCollab(config, db, bus, presence);
+  app.server.on('upgrade', (req, socket, head) => {
+    if (!collab.handleUpgrade(req, socket, head)) socket.destroy();
+  });
+  app.addHook('onClose', async () => {
+    await collab.close();
+  });
+
+  const deps = { db, config, guards: makeGuards(config, db), bus, presence, collab };
   await app.register(async (api) => {
+    await eventRoutes(api, deps);
     await authRoutes(api, deps);
     await userRoutes(api, deps);
     await nodeRoutes(api, deps);

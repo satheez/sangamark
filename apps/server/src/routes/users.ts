@@ -11,7 +11,7 @@ import type { RouteDeps } from './types.js';
 
 const IdParams = z.object({ id: z.uuid() });
 
-export async function userRoutes(app: FastifyInstance, { db, guards }: RouteDeps) {
+export async function userRoutes(app: FastifyInstance, { db, guards, collab }: RouteDeps) {
   const admin = { preHandler: guards.requireAdmin };
 
   /** Live users that the given change would leave as active admins. */
@@ -73,6 +73,7 @@ export async function userRoutes(app: FastifyInstance, { db, guards }: RouteDeps
       if (body.disabled) await endAllSessions(c, id, me.id);
       await audit(c, { action: 'user.updated', actorId: me.id, targetType: 'user', targetId: id, ip: req.ip, details: body });
     });
+    if (body.disabled) collab.closeUser(id);
     const row = await one<UserRow>(db, `${USER_SELECT} WHERE u.id = $1`, [id]);
     return toUser(row!);
   });
@@ -90,6 +91,7 @@ export async function userRoutes(app: FastifyInstance, { db, guards }: RouteDeps
       await endAllSessions(c, id, me.id);
       await audit(c, { action: 'user.deleted', actorId: me.id, targetType: 'user', targetId: id, ip: req.ip });
     });
+    collab.closeUser(id);
     return { ok: true };
   });
 }

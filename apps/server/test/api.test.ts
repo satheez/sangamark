@@ -4,7 +4,8 @@ import type { FastifyInstance } from 'fastify';
 import type { TreeNode } from '@sangamark/shared';
 import type { Db } from '../src/db.js';
 import { migrate } from '../src/migrations.js';
-import { setupTestApp } from './helpers.js';
+import { setupTestApp, markdownToYDoc } from './helpers.js';
+import { DOC_FIELD } from '@sangamark/editor';
 
 let app: FastifyInstance;
 let db: Db;
@@ -190,6 +191,7 @@ describe('folder tree', () => {
 
 describe('documents', () => {
   let docId = '';
+  const enc = (d: Y.Doc) => Buffer.from(Y.encodeStateAsUpdate(d)).toString('base64');
 
   it('starts empty', async () => {
     docId = (await call<TreeNode>('POST', '/api/nodes', adminToken, { parentId: null, type: 'doc', title: 'Plan' })).body.id;
@@ -198,34 +200,36 @@ describe('documents', () => {
     expect(r.body.node.title).toBe('Plan');
   });
 
-  it('merges Yjs updates from two clients', async () => {
-    const a = new Y.Doc();
-    a.getText('t').insert(0, 'hello');
+  it('merges updates from two clients and renders Markdown on the server', async () => {
+    const a = markdownToYDoc('# Plan\n\nFirst **point**.');
     const b = new Y.Doc();
-    b.getText('t').insert(0, 'world');
-    const enc = (d: Y.Doc) => Buffer.from(Y.encodeStateAsUpdate(d)).toString('base64');
-    expect((await call('PUT', `/api/docs/${docId}`, adminToken, { update: enc(a), markdown: 'hello' })).status).toBe(200);
-    expect((await call('PUT', `/api/docs/${docId}`, adminToken, { update: enc(b), markdown: 'both' })).status).toBe(200);
+    Y.applyUpdate(b, Y.encodeStateAsUpdate(a));
+    expect((await call('PUT', `/api/docs/${docId}`, adminToken, { update: enc(a) })).status).toBe(200);
+    // b adds a paragraph on top of a's content
+    const frag = b.getXmlFragment(DOC_FIELD);
+    const p = new Y.XmlElement('paragraph');
+    p.insert(0, [new Y.XmlText('Second point.')]);
+    frag.push([p]);
+    expect((await call('PUT', `/api/docs/${docId}`, adminToken, { update: enc(b) })).status).toBe(200);
     // Re-sending is harmless.
-    await call('PUT', `/api/docs/${docId}`, adminToken, { update: enc(a), markdown: 'both' });
+    await call('PUT', `/api/docs/${docId}`, adminToken, { update: enc(a) });
 
-    const r = await call('GET', `/api/docs/${docId}`, adminToken);
-    const merged = new Y.Doc();
-    Y.applyUpdate(merged, new Uint8Array(Buffer.from(r.body.state, 'base64')));
-    const text = merged.getText('t').toString();
-    expect(text).toContain('hello');
-    expect(text).toContain('world');
-    expect(r.body.stateUpdatedBy.name).toBe('Satheez');
-  });
-
-  it('exports Markdown', async () => {
     const r = await app.inject({ method: 'GET', url: `/api/docs/${docId}/markdown`, headers: auth(adminToken) });
     expect(r.headers['content-type']).toContain('text/markdown');
-    expect(r.body).toBe('both');
+    expect(r.body).toBe('# Plan\n\nFirst **point**.\n\nSecond point.');
+    const doc = await call('GET', `/api/docs/${docId}`, adminToken);
+    expect(doc.body.stateUpdatedBy.name).toBe('Satheez');
+  });
+
+  it('keeps a history row per person per save', async () => {
+    const rows = await db.query('SELECT created_by FROM doc_updates WHERE node_id = $1', [docId]);
+    expect(rows.rowCount).toBeGreaterThan(0);
+    const me = await call('GET', '/api/auth/me', adminToken);
+    expect(new Set(rows.rows.map((r) => r.created_by))).toEqual(new Set([me.body.id]));
   });
 
   it('rejects garbage updates', async () => {
-    const r = await call('PUT', `/api/docs/${docId}`, adminToken, { update: Buffer.from('not yjs').toString('base64'), markdown: '' });
+    const r = await call('PUT', `/api/docs/${docId}`, adminToken, { update: Buffer.from('not yjs').toString('base64') });
     expect(r.status).toBe(400);
   });
 });

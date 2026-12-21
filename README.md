@@ -4,14 +4,16 @@ A self-hosted workspace where teams write and share Markdown documents together,
 
 Each team runs its own server. Everyone signs in to it from the browser, and later from Mac and Windows apps that also work offline.
 
-## What works today (phase 1)
+## What works today
 
 - **First-run setup:** the first visit creates the admin account.
 - **Sign-in:** email and password, with short-lived access tokens and rotating refresh tokens. You can sign out everywhere.
 - **Members:** admins add, disable and remove people, and change their roles. The last admin is protected.
 - **Folders:** nest folders inside folders, drag and drop to move or reorder, rename inline, and right-click for more actions.
 - **Editor:** a toolbar with text styles, bold, italic, underline and strikethrough, links (Ctrl/⌘+K), lists, checklists, quotes, code, tables, images and divider lines.
-- **Saving:** documents save automatically.
+- **Live co-editing:** any number of people can edit the same document at once. Changes merge automatically and are saved within seconds.
+- **Presence:** you see other people's cursors with their names, avatars of who is in the document (editing or just viewing), and a dot in the sidebar on documents others have open.
+- **Live workspace:** new, renamed, moved and deleted items show up for everyone without reloading. If a document is moved to Trash while you have it open, you are told.
 - **Markdown:** import `.md` files and download any document as `.md`.
 - **Trash:** a deleted folder goes to Trash with everything inside it. Items can be restored for 30 days and are then purged.
 - **Audit trail:** every row records who created it and who last changed it. Sign-ins, member changes and deletions also go to an audit log.
@@ -69,9 +71,10 @@ pnpm dev                # API on :3000, web app on http://localhost:5173
 
 ```
 apps/
-  server/     Fastify API, PostgreSQL, sign-in, folder tree, document storage
+  server/     Fastify API, live sync server (/collab), event stream, PostgreSQL
   web/        React web app with the Tiptap editor
 packages/
+  editor/     The document model and Markdown rendering, shared by web and server
   shared/     Types and request schemas used by both
 deploy/       Docker Compose, Caddy, backup and restore scripts
 ```
@@ -81,12 +84,13 @@ deploy/       Docker Compose, Caddy, backup and restore scripts
 - Every table uses UUIDv7 keys and has `created_at`, `created_by`, `updated_at`, `updated_by`, `deleted_at` and `deleted_by`.
 - Normal operations never hard-delete. Queries skip rows with `deleted_at` set, and unique rules apply only to live rows.
 - A daily job removes rows that were soft-deleted more than `TRASH_RETENTION_DAYS` ago. User accounts are kept, so names stay on everything they wrote.
-- Document text is stored as Yjs state, and a Markdown copy is saved with it.
+- Document text is stored as Yjs state, and the server renders a Markdown copy on every save.
+- Each save also writes a `doc_updates` row per person with their merged changes, for the version history in phase 4.
 
 ## Roadmap
 
 1. ~~Sign-in, folders, editor, Docker setup~~
-2. Live co-editing, presence and cursors
+2. ~~Live co-editing, presence and cursors~~
 3. Permissions and sharing (Owner, Editor, Commenter, Viewer)
 4. Version history, changelog and restore
 5. Notifications

@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { buildTree, type NodeType, type TreeItem, type TreeNode } from '@sangamark/shared';
-import { api, errorMessage } from './api';
+import { buildTree, type NodeType, type PresenceUser, type TreeItem, type TreeNode, type WorkspaceEvent } from '@sangamark/shared';
+import { api, errorMessage, getAccessToken } from './api';
 
 interface Workspace {
   nodes: TreeNode[];
@@ -8,6 +8,8 @@ interface Workspace {
   byId: Map<string, TreeNode>;
   loading: boolean;
   error: string | null;
+  /** Who has each document open right now. */
+  presence: Record<string, PresenceUser[]>;
   reload: () => Promise<void>;
   create: (parentId: string | null, type: NodeType, title: string) => Promise<TreeNode>;
   rename: (id: string, title: string) => Promise<void>;
@@ -35,17 +37,81 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const [presence, setPresence] = useState<Record<string, PresenceUser[]>>({});
+
   useEffect(() => {
     void reload();
-    // Pick up changes made by others until live updates arrive in a later phase.
     const onFocus = () => void reload();
     window.addEventListener('focus', onFocus);
-    const timer = setInterval(() => {
-      if (document.visibilityState === 'visible') void reload();
-    }, 30_000);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [reload]);
+
+  // Live workspace events: tree changes, edit times, who is where.
+  useEffect(() => {
+    let stopped = false;
+    let controller: AbortController | null = null;
+    let reloadTimer: ReturnType<typeof setTimeout> | undefined;
+    const scheduleReload = () => {
+      clearTimeout(reloadTimer);
+      reloadTimer = setTimeout(() => void reload(), 150);
+    };
+
+    const handle = (e: WorkspaceEvent | { type: 'hello'; presence: Record<string, PresenceUser[]> }) => {
+      if (e.type === 'hello') setPresence(e.presence);
+      else if (e.type === 'tree') scheduleReload();
+      else if (e.type === 'node')
+        setNodes((prev) => prev.map((n) => (n.id === e.id ? { ...n, updatedAt: e.updatedAt, updatedBy: e.updatedBy } : n)));
+      else if (e.type === 'presence')
+        setPresence((prev) => {
+          const next = { ...prev };
+          if (e.users.length) next[e.docId] = e.users;
+          else delete next[e.docId];
+          return next;
+        });
+    };
+
+    (async () => {
+      let delay = 1000;
+      let first = true;
+      while (!stopped) {
+        controller = new AbortController();
+        try {
+          const token = await getAccessToken();
+          const res = await fetch('/api/events', {
+            headers: { authorization: `Bearer ${token}` },
+            signal: controller.signal,
+          });
+          if (!res.ok || !res.body) throw new Error(`events ${res.status}`);
+          if (!first) scheduleReload(); // catch up on anything missed while disconnected
+          first = false;
+          delay = 1000;
+          const reader = res.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = '';
+          for (;;) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            let cut: number;
+            while ((cut = buffer.indexOf('\n\n')) >= 0) {
+              const block = buffer.slice(0, cut);
+              buffer = buffer.slice(cut + 2);
+              const line = block.split('\n').find((l) => l.startsWith('data: '));
+              if (line) handle(JSON.parse(line.slice(6)));
+            }
+          }
+        } catch {
+          if (stopped) return;
+        }
+        await new Promise((r) => setTimeout(r, delay));
+        delay = Math.min(delay * 2, 30_000);
+      }
+    })();
+
     return () => {
-      window.removeEventListener('focus', onFocus);
-      clearInterval(timer);
+      stopped = true;
+      clearTimeout(reloadTimer);
+      controller?.abort();
     };
   }, [reload]);
 
@@ -90,8 +156,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<Workspace>(() => {
     const byId = new Map(nodes.map((n) => [n.id, n]));
-    return { nodes, tree: buildTree(nodes), byId, loading, error, reload, create, rename, move, trash, patchLocal };
-  }, [nodes, loading, error, reload, create, rename, move, trash, patchLocal]);
+    return { nodes, tree: buildTree(nodes), byId, loading, error, presence, reload, create, rename, move, trash, patchLocal };
+  }, [nodes, loading, error, presence, reload, create, rename, move, trash, patchLocal]);
 
   return <WorkspaceContext.Provider value={value}>{children}</WorkspaceContext.Provider>;
 }

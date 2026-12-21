@@ -134,7 +134,7 @@ function Shell() {
             userMenu.openAt(r.left, r.top - 8);
           }}
         >
-          <Avatar name={user?.name ?? ''} />
+          <Avatar name={user?.name ?? ''} seed={user?.id} />
           <span className="user-chip-text">
             <strong>{user?.name}</strong>
             <span>{user?.email}</span>

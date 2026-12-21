@@ -122,23 +122,41 @@ export async function endAllSessions(db: Queryable, userId: string, actorId: str
 
 /* ---------- request guards ---------- */
 
+/**
+ * Resolves an access token to an active user with a live session.
+ * Returns 'expired' for a bad or old token and null when the sign-in has ended.
+ */
+export async function authenticateToken(
+  config: Config,
+  db: Queryable,
+  token: string,
+): Promise<AuthUser | 'expired' | null> {
+  const claims = await readAccessToken(config, token);
+  if (!claims) return 'expired';
+  const user = await one<Omit<AuthUser, 'sessionId'>>(
+    db,
+    `SELECT u.id, u.name, u.email, u.role
+       FROM users u
+       JOIN sessions s ON s.user_id = u.id AND s.id = $2 AND s.deleted_at IS NULL
+      WHERE u.id = $1 AND u.deleted_at IS NULL AND u.disabled_at IS NULL`,
+    [claims.userId, claims.sessionId],
+  );
+  return user ? { ...user, sessionId: claims.sessionId } : null;
+}
+
+export const bearerToken = (req: FastifyRequest): string | null => {
+  const header = req.headers.authorization;
+  return header?.startsWith('Bearer ') ? header.slice(7) : null;
+};
+
 export function makeGuards(config: Config, db: Queryable) {
   async function requireUser(req: FastifyRequest, _reply: FastifyReply): Promise<void> {
-    const header = req.headers.authorization;
-    const token = header?.startsWith('Bearer ') ? header.slice(7) : null;
+    const token = bearerToken(req);
     if (!token) throw unauthorized();
-    const claims = await readAccessToken(config, token);
-    if (!claims) throw unauthorized('Your sign-in has expired');
-    const user = await one<Omit<AuthUser, 'sessionId'>>(
-      db,
-      `SELECT u.id, u.name, u.email, u.role
-         FROM users u
-         JOIN sessions s ON s.user_id = u.id AND s.id = $2 AND s.deleted_at IS NULL
-        WHERE u.id = $1 AND u.deleted_at IS NULL AND u.disabled_at IS NULL`,
-      [claims.userId, claims.sessionId],
-    );
+    const user = await authenticateToken(config, db, token);
+    if (user === 'expired') throw unauthorized('Your sign-in has expired');
     if (!user) throw unauthorized('Your sign-in has ended');
-    req.user = { ...user, sessionId: claims.sessionId };
+    req.user = user;
   }
 
   async function requireAdmin(req: FastifyRequest, reply: FastifyReply): Promise<void> {
