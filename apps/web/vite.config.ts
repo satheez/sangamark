@@ -13,6 +13,7 @@ export default defineConfig(({ mode }) => ({
         ? undefined
         : {
             '/api': 'http://localhost:3000',
+            '/files': 'http://localhost:3000',
             '/health': 'http://localhost:3000',
             '/collab': { target: 'ws://localhost:3000', ws: true },
           },

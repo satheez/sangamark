@@ -56,7 +56,7 @@ export async function buildApp(config: Config, db: Db, opts: { logger?: boolean 
   await app.register(cookie);
   // The desktop apps load the interface from their own origin and call this server directly.
   await app.register(cors, {
-    origin: ['tauri://localhost', 'http://tauri.localhost', 'https://tauri.localhost'],
+    origin: ['tauri://localhost', 'http://tauri.localhost', 'https://tauri.localhost', ...config.extraOrigins],
     allowedHeaders: ['authorization', 'content-type', 'x-sangamark-client'],
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
     credentials: false,

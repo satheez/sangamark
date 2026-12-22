@@ -19,7 +19,7 @@ export function LoginPage() {
     setBusy(true);
     setError(null);
     try {
-      signIn(await api<AuthResult>('/api/auth/login', { method: 'POST', body: { email, password, ...(needCode ? { code } : {}) } }));
+      await signIn(await api<AuthResult>('/api/auth/login', { method: 'POST', body: { email, password, ...(needCode ? { code } : {}) } }));
     } catch (err) {
       if (err instanceof ApiFailure && err.code === 'code_required') {
         setNeedCode(true);

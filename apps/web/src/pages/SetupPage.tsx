@@ -17,7 +17,7 @@ export function SetupPage() {
     setBusy(true);
     setError(null);
     try {
-      signIn(await api<AuthResult>('/api/setup', { method: 'POST', body: { name, email, password } }));
+      await signIn(await api<AuthResult>('/api/setup', { method: 'POST', body: { name, email, password } }));
     } catch (err) {
       setError(errorMessage(err));
       setBusy(false);

@@ -26,6 +26,8 @@ export interface Config {
   backupDir: string | null;
   /** Desktop apps older than this are asked to update. */
   minDesktopVersion: string;
+  /** Other web addresses allowed to call this server, e.g. the desktop app in development. */
+  extraOrigins: string[];
   /** Sign-in attempts allowed per address per minute. */
   authRateLimit: number;
 }
@@ -58,6 +60,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     maxUploadBytes: Number(env.MAX_UPLOAD_MB ?? 20) * 1024 * 1024,
     backupDir: env.BACKUP_DIR || null,
     minDesktopVersion: env.MIN_DESKTOP_VERSION ?? '0.1.0',
+    extraOrigins: (env.EXTRA_ORIGINS ?? '').split(',').map((o) => o.trim()).filter(Boolean),
     authRateLimit: Number(env.AUTH_RATE_LIMIT ?? 10),
   };
 }

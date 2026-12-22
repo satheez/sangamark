@@ -3,6 +3,8 @@ import { api } from '../lib/api';
 import { Link, NavLink, Outlet, useMatch, useNavigate } from 'react-router-dom';
 import { CloudOff, FilePlus, FileUp, FolderPlus, LogOut, Plus, Server, Trash2, UserCog, Users } from 'lucide-react';
 import { isDesktop } from '../lib/platform';
+import { offlineStore } from '../lib/offline';
+import { confirmDialog } from '../components/Dialogs';
 import { errorMessage } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { useWorkspace } from '../lib/workspace';
@@ -45,6 +47,22 @@ function Shell() {
       }
     })();
   }, [offline]);
+  /** Desktop: signing out deletes the offline copy, so ask first when it holds changes that were never sent. */
+  async function leave() {
+    if (isDesktop) {
+      const [pending, refused] = await Promise.all([offlineStore().listPending(), offlineStore().listUnsynced()]);
+      if (pending.docs.length || pending.folderChanges || refused.length) {
+        const ok = await confirmDialog({
+          title: 'Sign out and lose unsent changes?',
+          message: 'Some changes on this computer are not on the server yet. Signing out deletes them. “Not synced” in the sidebar lists them.',
+          confirmLabel: 'Sign out anyway',
+          danger: true,
+        });
+        if (!ok) return;
+      }
+    }
+    await signOut();
+  }
   const ws = useWorkspace();
   const toast = useToast();
   const navigate = useNavigate();
@@ -189,7 +207,7 @@ function Shell() {
         </button>
         {userMenu.render([
           { label: 'Account settings', icon: <UserCog size={16} />, onSelect: () => navigate('/account') },
-          { label: 'Sign out', icon: <LogOut size={16} />, onSelect: () => void signOut() },
+          { label: 'Sign out', icon: <LogOut size={16} />, onSelect: () => void leave() },
         ])}
       </aside>
       <main className="main">

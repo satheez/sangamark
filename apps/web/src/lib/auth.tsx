@@ -14,7 +14,7 @@ interface AuthState {
   setOffline: (offline: boolean) => void;
   /** Desktop only: pick (or change) the server address. */
   chooseServer: () => void;
-  signIn: (result: AuthResult) => void;
+  signIn: (result: AuthResult) => Promise<void>;
   signOut: () => Promise<void>;
   setUser: (user: User) => void;
 }
@@ -26,7 +26,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUserState] = useState<User | null>(null);
   const [offline, setOffline] = useState(false);
 
-  const signIn = useCallback((result: AuthResult) => {
+  const signIn = useCallback(async (result: AuthResult) => {
+    if (isDesktop) {
+      // Someone else signing in on this computer must not see, or send, the last person's offline copy.
+      const last = JSON.parse(localStorage.getItem('sangamark.user') ?? 'null') as User | null;
+      if (last && last.id !== result.user.id) await wipeOfflineCopy();
+    }
     setAccessToken(result.accessToken);
     setUserState(result.user);
     setStatus('signed-in');
