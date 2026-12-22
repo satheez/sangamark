@@ -78,12 +78,12 @@ jobs:
         run: |
           node -e '
             const fs = require("fs");
-            const p = "apps/desktop/src-tauri/tauri.conf.json";
-            const c = JSON.parse(fs.readFileSync(p, "utf8"));
-            c.version = process.env.VERSION;
-            fs.writeFileSync(p, JSON.stringify(c, null, 2) + "\n");
+            const v = process.env.VERSION;
+            const conf = "apps/desktop/src-tauri/tauri.conf.json";
+            fs.writeFileSync(conf, JSON.stringify({ ...JSON.parse(fs.readFileSync(conf, "utf8")), version: v }, null, 2) + "\n");
+            const cargo = "apps/desktop/src-tauri/Cargo.toml";
+            fs.writeFileSync(cargo, fs.readFileSync(cargo, "utf8").replace(/^version = ".*"/m, `version = "${v}"`));
           '
-          sed -i.bak "0,/^version = .*/s//version = \"$VERSION\"/" apps/desktop/src-tauri/Cargo.toml
       - name: Build
         run: pnpm --filter @sangamark/desktop exec tauri build ${{ matrix.args }}
       - uses: actions/upload-artifact@v4
@@ -95,15 +95,28 @@ jobs:
     needs: [version, desktop]
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: out
           merge-multiple: true
+      - name: Checksums
+        run: |
+          find out -mindepth 2 -type f -exec mv {} out/ \;
+          find out -mindepth 1 -type d -empty -delete
+          cd out && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - name: Release notes from CHANGELOG.md
+        env:
+          VERSION: ${{ needs.version.outputs.number }}
+        run: |
+          awk -v v="$VERSION" '
+            /^## / { if (found) exit; if ($2 == v) { found = 1; next } }
+            found { print }
+          ' CHANGELOG.md > notes.md
+          sed "s/<version>/$VERSION/g" .github/release-footer.md >> notes.md
+          cat notes.md
       - name: Create a draft release
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.version.outputs.number }}
-        run: |
-          gh release create "v$VERSION" out/* \
-            --repo "$GITHUB_REPOSITORY" --draft --title "Sangamark $VERSION" \
-            --notes "Mac (Apple silicon and Intel) and Windows (x64 and Arm) apps. The server runs with Docker Compose; see the README."
+        run: gh release create "v$VERSION" out/* --target "$GITHUB_SHA" --draft --title "Sangamark $VERSION" --notes-file notes.md

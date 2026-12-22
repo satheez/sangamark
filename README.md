@@ -127,7 +127,18 @@ Without Docker, follow the [development setup](docs/DEVELOPMENT.md#first-run). I
 
 ## Mac and Windows apps
 
-There is no download yet. The first release will be on the [releases page](https://github.com/satheez/sangamark/releases). Until then you can [build the app yourself](docs/DEVELOPMENT.md#the-desktop-app).
+Download the app from the [releases page](https://github.com/satheez/sangamark/releases/latest):
+
+| Your computer | File |
+| --- | --- |
+| Mac (Apple silicon or Intel, macOS 11 or later) | `Sangamark_…_universal.dmg` |
+| Windows 10 or 11, 64-bit | `Sangamark_…_x64-setup.exe` |
+| Windows on Arm | `Sangamark_…_arm64-setup.exe` |
+
+The app isn't signed with a paid Apple or Microsoft certificate, so your computer warns you the first time:
+
+- **Mac:** open the `.dmg` and drag Sangamark to Applications. Open it and close the warning, then go to **System Settings → Privacy & Security** and choose **Open Anyway**.
+- **Windows:** if SmartScreen appears, choose **More info**, then **Run anyway**.
 
 When the app opens, enter your team's address (the one you use in the browser) and sign in. Signing out removes the offline copy from that computer.
 

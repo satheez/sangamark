@@ -235,8 +235,8 @@ To see versions appear quickly while developing, add `VERSION_QUIET_MS=5000` to 
 
 ## Releases
 
-1. Check that `main` passes on GitHub Actions.
-2. Push a tag:
+1. Add the version and its changes at the top of `CHANGELOG.md`. They become the release notes.
+2. Check that `main` passes on GitHub Actions, then push a tag:
    ```sh
    git tag v1.0.0 && git push origin v1.0.0
    ```
