@@ -134,4 +134,4 @@ export async function api<T>(path: string, opts: Options = {}, retried = false):
 }
 
 export const errorMessage = (err: unknown) =>
-  err instanceof ApiFailure ? err.message : err instanceof Error ? err.message : 'Something went wrong';
+  err instanceof Error ? err.message : typeof err === 'string' && err ? err : 'Something went wrong';

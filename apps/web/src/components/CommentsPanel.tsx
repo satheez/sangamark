@@ -5,10 +5,12 @@ import type { CommentAnchor, CommentThread, DirectoryEntry } from '@sangamark/sh
 import { api, errorMessage } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { refreshHighlights, resolveAnchor, selectionAnchor, type HighlightState } from '../lib/anchors';
+import { formatFull } from '../lib/activity';
 import { timeAgo } from '../lib/time';
 import { useWorkspace } from '../lib/workspace';
 import { Avatar } from './Avatar';
 import { useToast } from './Toast';
+import { confirmDialog } from './Dialogs';
 
 interface Props {
   docId: string;
@@ -156,7 +158,7 @@ export function CommentsPanel({ docId, editor, canComment, canModerate, focusThr
                 <div className="comment-head">
                   <Avatar name={c.author?.name ?? '?'} seed={c.author?.id} size={24} />
                   <strong>{c.author?.id === user?.id ? 'You' : (c.author?.name ?? 'Removed user')}</strong>
-                  <span className="muted small" title={new Date(c.createdAt).toLocaleString()}>
+                  <span className="muted small" title={formatFull(c.createdAt)}>
                     {timeAgo(c.createdAt)}
                     {c.edited ? ' (edited)' : ''}
                   </span>
@@ -179,9 +181,9 @@ export function CommentsPanel({ docId, editor, canComment, canModerate, focusThr
                       className="icon-btn small-icon"
                       title={i === 0 ? 'Delete thread' : 'Delete comment'}
                       aria-label="Delete"
-                      onClick={(e) => {
+                      onClick={async (e) => {
                         e.stopPropagation();
-                        if (confirm(i === 0 ? 'Delete this whole thread?' : 'Delete this comment?')) {
+                        if (await confirmDialog({ title: i === 0 ? 'Delete this whole thread?' : 'Delete this comment?', confirmLabel: 'Delete', danger: true })) {
                           void act(() => api(`/api/docs/${docId}/comments/${c.id}`, { method: 'DELETE' }));
                         }
                       }}

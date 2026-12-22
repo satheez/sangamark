@@ -13,6 +13,7 @@ import { AdminPage } from './pages/AdminPage';
 import { isDesktop } from './lib/platform';
 import { TrashPage } from './pages/TrashPage';
 import { WorkspaceLayout } from './pages/WorkspaceLayout';
+import { DialogHost } from './components/Dialogs';
 
 // The editor is the heaviest part of the app; load it when a document opens.
 const DocPage = lazy(() => import('./pages/DocPage').then((m) => ({ default: m.DocPage })));
@@ -48,6 +49,7 @@ export function App() {
 
   return (
     <WorkspaceProvider>
+      <DialogHost />
       <Routes>
         <Route element={<WorkspaceLayout />}>
           <Route index element={<HomePage />} />

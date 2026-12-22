@@ -26,7 +26,15 @@ purgeTimer.unref();
 const digestTimer = setInterval(() => void app.notifier.sendDigests().catch((err) => app.log.error(err, 'digest failed')), 60 * 60 * 1000);
 digestTimer.unref();
 
+let stopping = false;
 const shutdown = async () => {
+  if (stopping) return;
+  stopping = true;
+  // Docker stops waiting after 10 seconds; leave on our own terms before that.
+  setTimeout(() => {
+    app.log.error('shutdown took too long, stopping now');
+    process.exit(1);
+  }, 9000).unref();
   clearInterval(purgeTimer);
   clearInterval(digestTimer);
   await app.close();

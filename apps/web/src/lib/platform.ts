@@ -31,6 +31,15 @@ async function invoke<T>(cmd: string, args: Record<string, unknown>): Promise<T>
   return core.invoke<T>(cmd, args);
 }
 
+/** Opens a web page: a new tab on the web, the default browser from the desktop apps. */
+export function openExternal(url: string) {
+  if (isDesktop) void invoke('open_external', { url }).catch(() => {});
+  else window.open(url, '_blank', 'noopener,noreferrer');
+}
+
+/** Desktop: shows the system Save window and writes the file. False when cancelled. */
+export const saveTextFile = (name: string, contents: string) => invoke<boolean>('save_text_file', { name, contents });
+
 /** Secrets live in the macOS Keychain or Windows Credential Manager. */
 export const secrets = {
   get: (key: string) => invoke<string | null>('secret_get', { key }),

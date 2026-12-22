@@ -7,8 +7,9 @@ import * as Y from 'yjs';
 import { atLeast, userColor, type TreeNode } from '@sangamark/shared';
 import { api, ApiFailure, errorMessage, getAccessToken } from '../lib/api';
 import { collabUrl, isDesktop } from '../lib/platform';
-import { offlineStore, syncEngine } from '../lib/offline';
+import { inOrder, offlineStore, syncEngine } from '../lib/offline';
 import { useAuth } from '../lib/auth';
+import { formatFull } from '../lib/activity';
 import { timeAgo } from '../lib/time';
 import { breadcrumbs, useWorkspace } from '../lib/workspace';
 import { DocEditor } from '../components/DocEditor';
@@ -18,6 +19,8 @@ import { HistoryPanel } from '../components/HistoryPanel';
 import { VersionView } from '../components/VersionView';
 import { CommentsPanel } from '../components/CommentsPanel';
 import { useToast } from '../components/Toast';
+import { confirmDialog } from '../components/Dialogs';
+import { saveMarkdown } from '../lib/save';
 
 
 interface Session {
@@ -34,8 +37,13 @@ interface SyncStatus {
 
 export function DocPage() {
   const { id = '' } = useParams();
+  const { offline } = useAuth();
+  // Desktop: a document opened offline reopens live once the server is back.
+  const opened = useRef({ id, offline, round: 0 });
+  if (opened.current.id !== id) opened.current = { id, offline, round: 0 };
+  else if (opened.current.offline && !offline) opened.current = { id, offline: false, round: opened.current.round + 1 };
   // A fresh page per document, so per-document state never leaks between them.
-  return <DocView key={id} id={id} />;
+  return <DocView key={`${id}:${opened.current.round}`} id={id} />;
 }
 
 function DocView({ id }: { id: string }) {
@@ -69,7 +77,7 @@ function DocView({ id }: { id: string }) {
       if (!pending.length) return;
       const update = Y.mergeUpdates(pending);
       pending = [];
-      void syncEngine().editOffline(id, update);
+      void inOrder(() => syncEngine().editOffline(id, update));
     };
     (async () => {
       const local = await offlineStore().getDoc(id);
@@ -113,20 +121,34 @@ function DocView({ id }: { id: string }) {
 
     // Desktop: keep this document in the offline copy, and mark changes the server has not confirmed.
     let save: ReturnType<typeof setTimeout> | undefined;
+    let keeping = false;
+    let closed = false;
+    const store = () => {
+      const state = Y.encodeStateAsUpdate(ydoc);
+      const dirty = provider.unsyncedChanges > 0;
+      void inOrder(() => offlineStore().putDoc(id, state, dirty));
+    };
     const keep = () => {
       clearTimeout(save);
-      save = setTimeout(() => {
-        void offlineStore().putDoc(id, Y.encodeStateAsUpdate(ydoc), provider.unsyncedChanges > 0);
-      }, 1000);
+      save = setTimeout(store, 1000);
     };
     if (isDesktop) {
-      provider.on('synced', keep);
-      ydoc.on('update', keep);
+      // First bring in changes made offline that were never sent, then start keeping the copy up to date.
+      void inOrder(async () => {
+        const local = await offlineStore().getDoc(id).catch(() => null);
+        if (closed) return;
+        if (local?.dirty) Y.applyUpdate(ydoc, local.state);
+        keeping = true;
+        provider.on('synced', keep);
+        ydoc.on('update', keep);
+        keep();
+      });
     }
     return () => {
-      if (isDesktop) {
+      closed = true;
+      if (keeping) {
         clearTimeout(save);
-        void offlineStore().putDoc(id, Y.encodeStateAsUpdate(ydoc), provider.unsyncedChanges > 0);
+        store();
       }
       provider.destroy();
       ydoc.destroy();
@@ -248,7 +270,7 @@ function DocView({ id }: { id: string }) {
             <SaveIndicator status={status} />
           )}
           {node?.updatedBy && (
-            <span className="muted small edited-by" title={new Date(node.updatedAt).toLocaleString()}>
+            <span className="muted small edited-by" title={formatFull(node.updatedAt)}>
               Edited by {node.updatedBy.id === user?.id ? 'you' : node.updatedBy.name} {timeAgo(node.updatedAt)}
             </span>
           )}
@@ -258,7 +280,9 @@ function DocView({ id }: { id: string }) {
             title="Download as Markdown (.md)"
             aria-label="Download as Markdown"
             disabled={!editor}
-            onClick={() => editor && node && downloadMarkdown(node.title, editor.getMarkdown())}
+            onClick={() => {
+              if (editor && node) saveMarkdown(node.title, editor.getMarkdown()).catch((err) => toast.error(errorMessage(err)));
+            }}
           >
             <Download size={18} />
           </button>
@@ -297,7 +321,14 @@ function DocView({ id }: { id: string }) {
             title="Move to Trash"
             aria-label="Move to Trash"
             onClick={async () => {
-              if (!node || !confirm(`Move "${node.title}" to Trash? You can restore it for 30 days.`)) return;
+              if (!node) return;
+              const ok = await confirmDialog({
+                title: 'Move to Trash?',
+                message: `“${node.title}” can be restored from Trash for 30 days.`,
+                confirmLabel: 'Move to Trash',
+                danger: true,
+              });
+              if (!ok) return;
               try {
                 await ws.trash(id);
                 toast.info(`"${node.title}" moved to Trash`);
@@ -501,14 +532,4 @@ function SaveIndicator({ status }: { status: SyncStatus }) {
       <CloudCheck size={16} /> Saved
     </span>
   );
-}
-
-function downloadMarkdown(title: string, markdown: string) {
-  const blob = new Blob([markdown], { type: 'text/markdown;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `${title.replace(/[\\/:*?"<>|]+/g, '').trim() || 'document'}.md`;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

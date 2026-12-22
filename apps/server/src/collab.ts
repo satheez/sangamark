@@ -230,7 +230,9 @@ export function createCollab(config: Config, db: Db, bus: EventBus, presence: Pr
   const wss = new WebSocketServer({ noServer: true, maxPayload: 50 * 1024 * 1024 });
 
   /** Hands WebSocket upgrades on /collab to the sync server. Returns false for other paths. */
+  let closing = false;
   function handleUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer): boolean {
+    if (closing) return false; // clients that reconnect while the server is stopping
     const url = new URL(req.url ?? '/', 'http://localhost');
     if (url.pathname !== COLLAB_PATH) return false;
     wss.handleUpgrade(req, socket, head, (ws) => {
@@ -354,6 +356,7 @@ export function createCollab(config: Config, db: Db, bus: EventBus, presence: Pr
     },
 
     async close() {
+      closing = true;
       clearInterval(heartbeat);
       await hocuspocus.destroy(); // saves open documents and closes their connections
       for (const docName of [...versioning.keys()]) await snapshotIfChanged(docName).catch(() => {});

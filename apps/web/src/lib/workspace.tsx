@@ -3,7 +3,7 @@ import { buildTree, type NodeType, type NotificationItem, type NotificationList,
 import { api, ApiFailure, errorMessage, getAccessToken, refreshSession } from './api';
 import { useAuth } from './auth';
 import { isDesktop, serverUrl } from './platform';
-import { offlineStore, syncEngine } from './offline';
+import { inOrder, offlineStore, syncEngine } from './offline';
 import type { SyncReport } from '@sangamark/sync';
 
 interface Workspace {
@@ -71,7 +71,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         const res = await fetch(`${serverUrl()}/health`);
         if (!res.ok || stopped) return;
         if (!(await refreshSession())) return;
-        const report = await syncEngine().syncAll();
+        const report = await inOrder(() => syncEngine().syncAll());
         await offlineStore().prune();
         if (report.opsFailed.length || report.docsRefused.length || report.relocated.length || report.docsRecovered.length) setLastSync(report);
         setOffline(false);
@@ -84,6 +84,19 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       clearInterval(timer);
     };
   }, [offline, setOffline]);
+
+  // Desktop, starting online: send anything left over from the last time the app was open.
+  useEffect(() => {
+    if (!isDesktop || offline) return;
+    (async () => {
+      const waiting = await offlineStore().listPending();
+      if (!waiting.docs.length && !waiting.folderChanges) return;
+      const report = await inOrder(() => syncEngine().syncAll());
+      if (report.opsFailed.length || report.docsRefused.length || report.relocated.length || report.docsRecovered.length) setLastSync(report);
+      await reload();
+    })().catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the app opens
+  }, []);
 
   const [presence, setPresence] = useState<Record<string, PresenceUser[]>>({});
   const [commentsTick, setCommentsTick] = useState<Record<string, number>>({});
@@ -180,8 +193,10 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
               if (line) handle(JSON.parse(line.slice(6)));
             }
           }
-        } catch {
+        } catch (err) {
           if (stopped) return;
+          // Desktop: no answer at all means the server is out of reach; reloading switches to the offline copy.
+          if (isDesktop && err instanceof TypeError) void reload();
         }
         await new Promise((r) => setTimeout(r, delay));
         delay = Math.min(delay * 2, 30_000);

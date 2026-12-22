@@ -10,7 +10,7 @@ import type * as Y from 'yjs';
 import { contentExtensions, DOC_FIELD } from '@sangamark/editor';
 import { Toolbar, promptLink } from './Toolbar';
 import { CommentHighlights } from '../lib/anchors';
-import { serverUrl } from '../lib/platform';
+import { openExternal, serverUrl } from '../lib/platform';
 import { uploadImage } from '../lib/images';
 
 interface Props {
@@ -35,7 +35,7 @@ const LinkShortcut = Extension.create({
   addKeyboardShortcuts() {
     return {
       'Mod-k': () => {
-        promptLink(this.editor);
+        void promptLink(this.editor);
         return true;
       },
     };
@@ -59,6 +59,16 @@ export function DocEditor({ docId, ydoc, editable, focusOnReady, provider, user,
       editable,
       editorProps: {
         attributes: { class: 'doc-content', spellcheck: 'true', 'aria-label': 'Document text' },
+        handleDOMEvents: {
+          // Links open with a click when reading, and with Ctrl/⌘+click when editing.
+          click: (view, event) => {
+            const link = (event.target as HTMLElement).closest?.('a[href]') as HTMLAnchorElement | null;
+            if (!link || (view.editable && !event.metaKey && !event.ctrlKey)) return false;
+            event.preventDefault();
+            openExternal(link.href);
+            return true;
+          },
+        },
         // Pasted or dropped image files upload to the server and go in where they landed.
         handlePaste: (view, event) => {
           const files = [...(event.clipboardData?.files ?? [])].filter((f) => f.type.startsWith('image/'));

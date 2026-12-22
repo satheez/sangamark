@@ -58,6 +58,11 @@ async function open(text: string): Promise<Uint8Array> {
 const sealJson = (v: unknown) => seal(new TextEncoder().encode(JSON.stringify(v)));
 const openJson = async <T>(text: string) => JSON.parse(new TextDecoder().decode(await open(text))) as T;
 
+export interface PendingChanges {
+  docs: { id: string; title: string }[];
+  folderChanges: number;
+}
+
 class SqliteStore implements LocalStore {
   async loadTree(): Promise<TreeNode[]> {
     const rows = await (await database()).select<{ data: string }[]>(`SELECT data FROM tree WHERE id = 1`);
@@ -102,6 +107,15 @@ class SqliteStore implements LocalStore {
   async forgetUnsynced(id: string) {
     await (await database()).execute(`DELETE FROM unsynced WHERE id = $1`, [id]);
   }
+  /** What is still waiting to be sent to the server. */
+  async listPending(): Promise<PendingChanges> {
+    const [docs, tree, ops] = await Promise.all([this.listDocs(), this.loadTree(), this.peekOps()]);
+    const titles = new Map(tree.map((n) => [n.id, n.title]));
+    return {
+      docs: docs.filter((d) => d.dirty).map((d) => ({ id: d.id, title: titles.get(d.id) ?? 'Untitled document' })),
+      folderChanges: ops.length,
+    };
+  }
   /** Marks a document as opened, so it stays in the offline copy for another 30 days. */
   async touch(id: string) {
     await (await database()).execute(`UPDATE docs SET opened_at = $2 WHERE id = $1`, [id, Date.now()]);
@@ -110,6 +124,15 @@ class SqliteStore implements LocalStore {
   async prune() {
     await (await database()).execute(`DELETE FROM docs WHERE dirty = 0 AND opened_at < $1`, [Date.now() - KEEP_DAYS * 86_400_000]);
   }
+}
+
+let writes: Promise<unknown> = Promise.resolve();
+
+/** Runs changes to the offline copy one after another, so two saves never overwrite each other. */
+export function inOrder<T>(fn: () => Promise<T>): Promise<T> {
+  const next = writes.then(fn);
+  writes = next.catch(() => {});
+  return next;
 }
 
 let store: SqliteStore | null = null;

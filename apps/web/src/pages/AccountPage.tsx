@@ -3,6 +3,7 @@ import type { Channels, NotificationPrefs, NotificationType, User } from '@sanga
 import { api, errorMessage } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { useToast } from '../components/Toast';
+import { confirmDialog } from '../components/Dialogs';
 
 export function AccountPage() {
   const { user, setUser, signOut } = useAuth();
@@ -79,7 +80,12 @@ export function AccountPage() {
         <button
           className="btn danger-text"
           onClick={async () => {
-            if (!confirm('Sign out everywhere?')) return;
+            const ok = await confirmDialog({
+              title: 'Sign out everywhere?',
+              message: 'You will need to sign in again on every browser and device, including this one.',
+              confirmLabel: 'Sign out',
+            });
+            if (!ok) return;
             await api('/api/auth/logout-everywhere', { method: 'POST' }).catch(() => {});
             await signOut();
           }}

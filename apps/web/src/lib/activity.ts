@@ -1,4 +1,5 @@
 import type { ActivityEntry, VersionSummary } from '@sangamark/shared';
+import { LOCALE } from './time';
 
 const ROLE: Record<string, string> = { viewer: 'Viewer', commenter: 'Commenter', editor: 'Editor' };
 const place = (p: unknown) => (p && typeof p === 'object' && 'title' in p ? `“${String((p as { title: unknown }).title)}”` : 'the top level');
@@ -57,9 +58,9 @@ export function versionLabel(v: VersionSummary): string {
   }
 }
 
-const day = new Intl.DateTimeFormat(undefined, { weekday: 'long', day: 'numeric', month: 'long' });
-const time = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
-const full = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+const day = new Intl.DateTimeFormat(LOCALE, { weekday: 'long', day: 'numeric', month: 'long' });
+const time = new Intl.DateTimeFormat(LOCALE, { hour: 'numeric', minute: '2-digit' });
+const full = new Intl.DateTimeFormat(LOCALE, { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' });
 
 export const formatDay = (iso: string) => {
   const d = new Date(iso);

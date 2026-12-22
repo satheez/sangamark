@@ -109,7 +109,8 @@ export async function buildApp(config: Config, db: Db, opts: { logger?: boolean 
   app.server.on('upgrade', (req, socket, head) => {
     if (!collab.handleUpgrade(req, socket, head)) socket.destroy();
   });
-  app.addHook('onClose', async () => {
+  // Before the server stops, not after: it waits for open connections. This also saves every open document.
+  app.addHook('preClose', async () => {
     await collab.close();
   });
 

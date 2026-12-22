@@ -1,5 +1,15 @@
-const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
-const dateFmt = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+/** The interface is in English, so dates are too; the person's region still sets the date order and clock. */
+export const LOCALE = (() => {
+  try {
+    const { region } = new Intl.Locale(navigator.language);
+    return region ? `en-${region}` : 'en';
+  } catch {
+    return 'en';
+  }
+})();
+
+const rtf = new Intl.RelativeTimeFormat(LOCALE, { numeric: 'auto' });
+const dateFmt = new Intl.DateTimeFormat(LOCALE, { day: 'numeric', month: 'short', year: 'numeric' });
 
 /** "just now", "5 minutes ago", "yesterday", then a plain date after a week. */
 export function timeAgo(iso: string | null | undefined, now = Date.now()): string {

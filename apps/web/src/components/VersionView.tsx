@@ -8,6 +8,7 @@ import { serverUrl } from '../lib/platform';
 import { api, errorMessage } from '../lib/api';
 import { formatFull, versionLabel } from '../lib/activity';
 import { useToast } from './Toast';
+import { confirmDialog } from './Dialogs';
 
 interface Props {
   docId: string;
@@ -54,7 +55,12 @@ export function VersionView({ docId, versionId, canEdit, onClose, onRestored, on
 
   async function restore() {
     if (!version) return;
-    if (!confirm('Restore this version? Everyone editing will see it at once. The current text is saved as a version first, so you can go back.')) return;
+    const ok = await confirmDialog({
+      title: 'Restore this version?',
+      message: 'Everyone editing will see it at once. The current text is saved as a version first, so you can go back.',
+      confirmLabel: 'Restore',
+    });
+    if (!ok) return;
     setBusy(true);
     try {
       await api(`/api/docs/${docId}/versions/${versionId}/restore`, { method: 'POST' });

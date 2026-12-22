@@ -7,6 +7,7 @@ import { Avatar } from './Avatar';
 import { webLink } from '../lib/platform';
 import { Modal } from './Modal';
 import { useToast } from './Toast';
+import { confirmDialog, promptDialog } from './Dialogs';
 
 const ROLE_LABEL: Record<GrantRole, string> = { viewer: 'Viewer', commenter: 'Commenter', editor: 'Editor' };
 
@@ -104,9 +105,14 @@ export function ShareDialog({ nodeId, onClose }: { nodeId: string; onClose: () =
 
   const remove = (g: Grant) => run(() => api(`/api/nodes/${nodeId}/sharing/grants/${g.id}`, { method: 'DELETE' }));
 
-  const makeOwner = (g: Grant) => {
+  const makeOwner = async (g: Grant) => {
     if (!g.principal.id || !sharing) return;
-    if (!confirm(`Make ${g.principal.name} the owner of "${sharing.node.title}"? You will keep edit access.`)) return;
+    const ok = await confirmDialog({
+      title: `Make ${g.principal.name} the owner?`,
+      message: `“${sharing.node.title}” will belong to them. You will keep edit access.`,
+      confirmLabel: 'Make owner',
+    });
+    if (!ok) return;
     void run(() => api(`/api/nodes/${nodeId}/owner`, { method: 'POST', body: { userId: g.principal.id } }), `${g.principal.name} is now the owner`);
   };
 
@@ -116,7 +122,7 @@ export function ShareDialog({ nodeId, onClose }: { nodeId: string; onClose: () =
       await navigator.clipboard.writeText(url);
       toast.info('Link copied');
     } catch {
-      prompt('Copy this link', url);
+      await promptDialog({ title: 'Copy this link', label: 'Link', value: url, confirmLabel: 'Done' });
     }
   };
 
@@ -226,7 +232,7 @@ export function ShareDialog({ nodeId, onClose }: { nodeId: string; onClose: () =
                       ))}
                     </select>
                     {isOwner && g.principal.type === 'user' && (
-                      <button className="link-btn" onClick={() => makeOwner(g)}>Make owner</button>
+                      <button className="link-btn" onClick={() => void makeOwner(g)}>Make owner</button>
                     )}
                     <button className="icon-btn" aria-label={`Remove ${g.principal.name}`} title="Remove access" onClick={() => void remove(g)}>
                       <X size={16} />
@@ -236,7 +242,9 @@ export function ShareDialog({ nodeId, onClose }: { nodeId: string; onClose: () =
                   <span className="access-role muted">
                     {ROLE_LABEL[g.role]}
                     {g.principal.id === user?.id && (
-                      <button className="link-btn" onClick={() => confirm('Remove your own access?') && void remove(g)}>Leave</button>
+                      <button className="link-btn" onClick={async () => {
+                        if (await confirmDialog({ title: 'Remove your own access?', confirmLabel: 'Leave', danger: true })) await remove(g);
+                      }}>Leave</button>
                     )}
                   </span>
                 )}

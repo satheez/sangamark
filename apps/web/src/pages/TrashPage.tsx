@@ -6,6 +6,8 @@ import { useAuth } from '../lib/auth';
 import { timeAgo } from '../lib/time';
 import { useWorkspace } from '../lib/workspace';
 import { useToast } from '../components/Toast';
+import { confirmDialog } from '../components/Dialogs';
+import { formatFull } from '../lib/activity';
 
 export function TrashPage() {
   const ws = useWorkspace();
@@ -37,7 +39,13 @@ export function TrashPage() {
 
   async function purge(item: TrashItem) {
     const extra = item.childCount ? ` and the ${item.childCount} items inside it` : '';
-    if (!confirm(`Delete "${item.title}"${extra} forever? This cannot be undone.`)) return;
+    const ok = await confirmDialog({
+      title: 'Delete forever?',
+      message: `“${item.title}”${extra} will be deleted for good. This cannot be undone.`,
+      confirmLabel: 'Delete forever',
+      danger: true,
+    });
+    if (!ok) return;
     try {
       await api(`/api/trash/${item.id}`, { method: 'DELETE' });
       await load();
@@ -77,7 +85,7 @@ export function TrashPage() {
                   </span>
                 </td>
                 <td>{item.deletedBy ? (item.deletedBy.id === user?.id ? 'You' : item.deletedBy.name) : '—'}</td>
-                <td title={new Date(item.deletedAt).toLocaleString()}>{timeAgo(item.deletedAt)}</td>
+                <td title={formatFull(item.deletedAt)}>{timeAgo(item.deletedAt)}</td>
                 <td className="actions">
                   <button className="btn small" onClick={() => void restore(item)}>
                     <RotateCcw size={14} /> Restore

@@ -25,6 +25,7 @@ import {
   Underline,
   Undo2,
 } from 'lucide-react';
+import { promptDialog } from './Dialogs';
 
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
 const mod = isMac ? '⌘' : 'Ctrl+';
@@ -62,13 +63,21 @@ function Btn({
 }
 
 /** Asks for a link address; an empty answer removes the link. */
-export function promptLink(editor: Editor) {
+export async function promptLink(editor: Editor) {
   const current = editor.getAttributes('link').href as string | undefined;
-  const url = window.prompt('Link address', current ?? 'https://');
+  const url = await promptDialog({
+    title: current ? 'Edit link' : 'Add link',
+    label: current ? 'Link address (leave empty to remove the link)' : 'Link address',
+    value: current ?? '',
+    placeholder: 'https://example.com',
+    confirmLabel: 'Save',
+    allowEmpty: true,
+  });
   if (url === null) return;
   const chain = editor.chain().focus().extendMarkRange('link');
-  if (url.trim() === '') chain.unsetLink().run();
-  else chain.setLink({ href: url.trim() }).run();
+  const address = url.trim();
+  if (address === '') chain.unsetLink().run();
+  else chain.setLink({ href: /^[a-z][a-z0-9+.-]*:/i.test(address) ? address : `https://${address}` }).run();
 }
 
 const Sep = () => <span className="tb-sep" aria-hidden="true" />;
@@ -110,10 +119,10 @@ export function Toolbar({ editor, docId }: { editor: Editor; docId?: string }) {
     else chain().toggleHeading({ level: Number(value.slice(1)) as 1 | 2 | 3 }).run();
   }
 
-  const editLink = () => promptLink(editor);
+  const editLink = () => void promptLink(editor);
 
-  function addImage() {
-    const url = window.prompt('Image address (https://…)');
+  async function addImage() {
+    const url = await promptDialog({ title: 'Image from the web', label: 'Image address', placeholder: 'https://example.com/photo.png', confirmLabel: 'Add' });
     if (url && /^https?:\/\//i.test(url.trim())) chain().setImage({ src: url.trim() }).run();
   }
 

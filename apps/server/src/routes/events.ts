@@ -13,7 +13,8 @@ const RECHECK_MS = 60_000;
  */
 export async function eventRoutes(app: FastifyInstance, { db, config, guards, bus, presence }: RouteDeps) {
   const open = new Set<() => void>();
-  app.addHook('onClose', async () => {
+  // Before the server stops, not after: it waits for open connections, and these never end by themselves.
+  app.addHook('preClose', async () => {
     for (const close of [...open]) close();
   });
 
@@ -23,6 +24,8 @@ export async function eventRoutes(app: FastifyInstance, { db, config, guards, bu
     reply.hijack();
     const res = reply.raw;
     res.writeHead(200, {
+      // Taking over the reply skips the usual step that sends these (cross-origin access for the desktop apps).
+      ...(reply.getHeaders() as Record<string, string>),
       'content-type': 'text/event-stream; charset=utf-8',
       'cache-control': 'no-cache, no-transform',
       connection: 'keep-alive',
@@ -75,7 +78,7 @@ export async function eventRoutes(app: FastifyInstance, { db, config, guards, bu
       if (refreshing) clearTimeout(refreshing);
       clearInterval(heartbeat);
       clearInterval(recheck);
-      res.end();
+      res.end(() => req.raw.socket.end());
     }
     open.add(close);
     req.raw.on('close', close);

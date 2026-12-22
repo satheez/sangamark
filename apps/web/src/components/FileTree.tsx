@@ -6,6 +6,7 @@ import { errorMessage } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { useWorkspace } from '../lib/workspace';
 import { useMenu } from './Menu';
+import { confirmDialog } from './Dialogs';
 
 const OPEN_KEY = 'sangamark.tree.open';
 export const MINE = '__mine';
@@ -133,7 +134,11 @@ export function FileTree({ activeId, onOpenDoc, onFolderFocus, editId, onEditSta
       const sharedVia = ancestors(ws.byId, realParent).find((f) => f.shared);
       const alreadyShared = ancestors(ws.byId, node.id).some((f) => f.shared);
       if (sharedVia && !alreadyShared) {
-        const ok = confirm(`People with access to “${sharedVia.title}” will be able to see “${node.data.title}”. Move it?`);
+        const ok = await confirmDialog({
+          title: 'Move into a shared folder?',
+          message: `People with access to “${sharedVia.title}” will be able to see “${node.data.title}”.`,
+          confirmLabel: 'Move',
+        });
         if (!ok) return;
       }
     }
@@ -158,14 +163,39 @@ export function FileTree({ activeId, onOpenDoc, onFolderFocus, editId, onEditSta
   async function handleDelete({ nodes }: { nodes: NodeApi<Item>[] }) {
     const node = nodes[0];
     if (!node || node.data.section || !atLeast(node.data.role, 'editor')) return;
-    const what = node.data.type === 'folder' ? `"${node.data.title}" and everything in it` : `"${node.data.title}"`;
-    if (!confirm(`Move ${what} to Trash? You can restore it from Trash for 30 days.`)) return;
+    const ok = await confirmDialog({
+      title: 'Move to Trash?',
+      message: `“${node.data.title}”${node.data.type === 'folder' ? ' and everything in it' : ''} can be restored from Trash for 30 days.`,
+      confirmLabel: 'Move to Trash',
+      danger: true,
+    });
+    if (!ok) return;
     try {
       await ws.trash(node.id);
     } catch (err) {
       onError(errorMessage(err));
     }
   }
+
+  // The tree treats this function as a component. It has to stay the same one between renders: a new one
+  // would rebuild every row whenever anything changes, closing open menus and cancelling renames.
+  const actions = useRef({ onCreate, onShare, onActivity, handleDelete });
+  actions.current = { onCreate, onShare, onActivity, handleDelete };
+  const [Row] = useState(
+    () =>
+      function Row(props: NodeRendererProps<Item>) {
+        if (props.node.data.section) return <SectionRow {...props} />;
+        return (
+          <TreeNodeRow
+            {...props}
+            onCreate={(parentId, type) => actions.current.onCreate(parentId, type)}
+            onShare={(id) => actions.current.onShare(id)}
+            onActivity={(id) => actions.current.onActivity(id)}
+            onDelete={(n) => void actions.current.handleDelete({ nodes: [n] })}
+          />
+        );
+      },
+  );
 
   if (!ws.loading && ws.tree.length === 0) {
     return (
@@ -219,19 +249,7 @@ export function FileTree({ activeId, onOpenDoc, onFolderFocus, editId, onEditSta
         rowClassName="tree-row"
         renderCursor={DropCursor}
       >
-        {(props) =>
-          props.node.data.section ? (
-            <SectionRow {...props} />
-          ) : (
-            <TreeNodeRow
-              {...props}
-              onCreate={onCreate}
-              onShare={onShare}
-              onActivity={onActivity}
-              onDelete={(n) => void handleDelete({ nodes: [n] })}
-            />
-          )
-        }
+        {Row}
       </Tree>
     </div>
   );

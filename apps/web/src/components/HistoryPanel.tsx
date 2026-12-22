@@ -6,6 +6,7 @@ import { byDay, formatFull, formatTime, versionLabel } from '../lib/activity';
 import { ActivityList } from './ActivityList';
 import { Avatar } from './Avatar';
 import { useToast } from './Toast';
+import { promptDialog } from './Dialogs';
 
 interface Props {
   docId: string;
@@ -35,7 +36,7 @@ export function HistoryPanel({ docId, canEdit, selectedId, onSelect, onClose, re
   }, [load, refreshKey]);
 
   async function nameCurrent() {
-    const name = prompt('Name this version', 'Sent for review');
+    const name = await promptDialog({ title: 'Name this version', label: 'Name', placeholder: 'Sent for review', confirmLabel: 'Save' });
     if (!name?.trim()) return;
     try {
       await api(`/api/docs/${docId}/versions`, { method: 'POST', body: { name: name.trim() } });
@@ -47,7 +48,7 @@ export function HistoryPanel({ docId, canEdit, selectedId, onSelect, onClose, re
   }
 
   async function rename(v: VersionSummary) {
-    const name = prompt('Name this version', v.name ?? '');
+    const name = await promptDialog({ title: 'Name this version', label: 'Name', value: v.name ?? '', placeholder: 'Sent for review', confirmLabel: 'Save' });
     if (!name?.trim()) return;
     try {
       await api(`/api/docs/${docId}/versions/${v.id}`, { method: 'PATCH', body: { name: name.trim() } });

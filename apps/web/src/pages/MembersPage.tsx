@@ -7,6 +7,7 @@ import { timeAgo } from '../lib/time';
 import { Avatar } from '../components/Avatar';
 import { Modal } from '../components/Modal';
 import { useToast } from '../components/Toast';
+import { confirmDialog } from '../components/Dialogs';
 
 export function MembersPage() {
   const { user: me } = useAuth();
@@ -111,7 +112,15 @@ export function MembersPage() {
                         <button
                           className="btn small"
                           title="For someone who lost their phone"
-                          onClick={() => confirm(`Turn off two-step sign-in for ${u.name}?`) && void updateRaw(u, { resetTwoStep: true })}
+                          onClick={async () => {
+                            const ok = await confirmDialog({
+                              title: `Turn off two-step sign-in for ${u.name}?`,
+                              message: 'They can sign in with only their password until they set it up again.',
+                              confirmLabel: 'Turn off',
+                              danger: true,
+                            });
+                            if (ok) await updateRaw(u, { resetTwoStep: true });
+                          }}
                         >
                           Reset two-step
                         </button>
@@ -218,7 +227,13 @@ function GroupsSection({ users }: { users: User[] }) {
   }, [load]);
 
   async function remove(g: Group) {
-    if (!confirm(`Delete the group "${g.name}"? Anything shared with the group stops being shared with its members.`)) return;
+    const ok = await confirmDialog({
+      title: `Delete the group “${g.name}”?`,
+      message: 'Anything shared with the group stops being shared with its members.',
+      confirmLabel: 'Delete group',
+      danger: true,
+    });
+    if (!ok) return;
     try {
       await api(`/api/groups/${g.id}`, { method: 'DELETE' });
       await load();
