@@ -39,7 +39,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-latest
+          # An Intel runner: it builds for both kinds of Mac, and the Apple silicon ones are often all busy
+          - os: macos-15-intel
             name: mac
             rust_targets: aarch64-apple-darwin,x86_64-apple-darwin
             args: --target universal-apple-darwin
