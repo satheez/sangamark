@@ -192,6 +192,10 @@ deploy/               Docker Compose, HTTPS (Caddy), backup and restore
 2. Make sure it can be written as Markdown and read back.
 3. Add a button to `components/Toolbar.tsx`.
 
+**Change the logo**
+1. `docs/brand/icon.svg` is the original. Update `apps/web/public/favicon.svg`, `components/Logo.tsx` and `apps/web/public/app-icon.png` (1024 x 1024) to match.
+2. Run `pnpm --filter @sangamark/desktop icons` to make every Mac and Windows size, and delete the `android` and `ios` folders it adds.
+
 **Do something natively in the desktop app**
 1. Add a command to `apps/desktop/src-tauri/src/lib.rs`.
 2. Call it from `apps/web/src/lib/platform.ts`, and give it a web version there too.

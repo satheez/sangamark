@@ -1,4 +1,9 @@
-# Sangamark
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/logo-dark.svg">
+    <img src="docs/brand/logo-light.svg" alt="Sangamark" height="64">
+  </picture>
+</h1>
 
 **Write Markdown documents together, on your own server.** Sangamark works like Google Docs: folders, a familiar editor, several people typing at once, sharing, comments and version history. Your documents stay on a server your team runs, and you can take any of them out as a plain `.md` file.
 
@@ -131,3 +136,7 @@ When the app opens, enter your team's address (the one you use in the browser) a
 [**Development setup**](docs/DEVELOPMENT.md) covers running it locally, how the parts fit together, common tasks, tests, every setting, releases and fixes for common problems.
 
 Built with TypeScript, React, Tiptap and Yjs on the web, Fastify and PostgreSQL on the server, and Tauri for the desktop apps.
+
+## License
+
+[MIT](LICENSE)
