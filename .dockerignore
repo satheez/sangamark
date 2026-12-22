@@ -1,5 +1,8 @@
 **/node_modules
 **/dist
+**/dist-desktop
+apps/desktop/src-tauri/target
+docs
 .git
 .env
 deploy/.env

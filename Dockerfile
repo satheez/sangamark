@@ -6,7 +6,10 @@ WORKDIR /src
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY apps/server/package.json apps/server/
 COPY apps/web/package.json apps/web/
+COPY apps/desktop/package.json apps/desktop/
+COPY packages/editor/package.json packages/editor/
 COPY packages/shared/package.json packages/shared/
+COPY packages/sync/package.json packages/sync/
 RUN pnpm install --frozen-lockfile
 
 COPY . .

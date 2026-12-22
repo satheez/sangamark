@@ -11,8 +11,11 @@ fn entry(key: &str) -> Result<keyring::Entry, String> {
     keyring::Entry::new(SERVICE, key).map_err(|e| e.to_string())
 }
 
+// The keychain can stop to ask the person for permission, so these run off the main thread:
+// otherwise the whole window freezes behind the system's prompt.
+
 /// Reads a secret (sign-in token, offline-copy key). None when it is not set.
-#[tauri::command]
+#[tauri::command(async)]
 fn secret_get(key: String) -> Result<Option<String>, String> {
     match entry(&key)?.get_password() {
         Ok(value) => Ok(Some(value)),
@@ -21,12 +24,12 @@ fn secret_get(key: String) -> Result<Option<String>, String> {
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn secret_set(key: String, value: String) -> Result<(), String> {
     entry(&key)?.set_password(&value).map_err(|e| e.to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn secret_delete(key: String) -> Result<(), String> {
     match entry(&key)?.delete_credential() {
         Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
