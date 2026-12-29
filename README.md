@@ -9,6 +9,8 @@
 
 Use it in the browser, or in the Mac and Windows apps, which also work offline.
 
+Website: https://satheez.dev/apps/sangamark/
+
 ![Two people editing a release checklist at the same time, with their names shown at their cursors](docs/images/editor.png)
 
 **Set it up:** [for your team](#run-it-on-a-server) · [try it on your computer](#try-it-on-your-computer) · [change the code](docs/DEVELOPMENT.md)
